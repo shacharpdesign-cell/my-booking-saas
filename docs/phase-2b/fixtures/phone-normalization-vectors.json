@@ -1,0 +1,18 @@
+{
+  "warning": "SYNTHETIC TEST DATA ONLY; DO NOT RUN AGAINST PRODUCTION",
+  "implementation": "Pinned libphonenumber-based parser with IL default region; exact dependency version is set when the approved server implementation is added.",
+  "outboundDeliveryEnabled": false,
+  "validIsraeliMobileInputs": [
+    { "input": "050-000-0001", "expectedE164": "+972500000001" },
+    { "input": "0500000001", "expectedE164": "+972500000001" },
+    { "input": "+972-50-000-0001", "expectedE164": "+972500000001" },
+    { "input": "972500000001", "expectedE164": "+972500000001" }
+  ],
+  "invalidInputs": [
+    { "input": "02-000-0001", "reason": "fixed line is not accepted" },
+    { "input": "+1-202-555-0100", "reason": "foreign numbers are not accepted" },
+    { "input": "050-000-000", "reason": "invalid length" },
+    { "input": "050-000-0001 ext 2", "reason": "extensions are not accepted" }
+  ],
+  "testVectorUse": "Parser/identity tests only. No SMS, WhatsApp, calls, or outbound delivery may be enabled. The network-isolated harness prevents external delivery."
+}

@@ -1,0 +1,39 @@
+{
+  "warning": "SYNTHETIC TEST DATA ONLY; DO NOT RUN AGAINST PRODUCTION",
+  "scoringVersion": "smart-fill-deterministic-v1",
+  "implemented": false,
+  "opportunity": {
+    "businessKey": "BUSINESS_A",
+    "customerKey": "A20",
+    "localStart": "2026-10-01T17:30:00",
+    "serviceKey": "A_HAIR_30",
+    "durationMinutes": 30
+  },
+  "eligibility": {
+    "minimumCompletedVisits": 2,
+    "minimumScore": 3,
+    "serviceMustFit": true,
+    "cancelledAndNoShowVisitsCountAsCompleted": false
+  },
+  "weights": {
+    "due": 3,
+    "serviceMatch": 2,
+    "weekdayMatch": 2,
+    "timeWindowMatch": 2,
+    "repeatCustomer": 1
+  },
+  "expectedCandidates": [
+    { "rank": 1, "customerKey": "A01", "score": 10, "reasons": ["due", "service_match", "weekday_match", "time_window_match", "repeat_customer"] },
+    { "rank": 2, "customerKey": "A02", "score": 8, "reasons": ["due", "service_match", "weekday_match", "repeat_customer"] },
+    { "rank": 3, "customerKey": "A05", "score": 8, "reasons": ["due", "service_match", "weekday_match", "repeat_customer"] },
+    { "rank": 4, "customerKey": "A18", "score": 8, "reasons": ["due", "service_match", "weekday_match", "repeat_customer"] },
+    { "rank": 5, "customerKey": "A04", "score": 6, "reasons": ["due", "weekday_match", "repeat_customer"] },
+    { "rank": 6, "customerKey": "A14", "score": 6, "reasons": ["due", "service_match", "repeat_customer"] },
+    { "rank": 7, "customerKey": "A07", "score": 5, "reasons": ["service_match", "time_window_match", "repeat_customer"] },
+    { "rank": 8, "customerKey": "A09", "score": 5, "reasons": ["service_match", "time_window_match", "repeat_customer"] },
+    { "rank": 9, "customerKey": "A10", "score": 3, "reasons": ["weekday_match", "repeat_customer"] },
+    { "rank": 10, "customerKey": "A11", "score": 3, "reasons": ["service_match", "repeat_customer"] }
+  ],
+  "excludedCustomerKeys": ["A03", "A06", "A08", "A12", "A13", "A15", "A16", "A17", "A19", "A20", "B01", "B02", "B03", "B04"],
+  "tieBreak": "customerKey ascending"
+}

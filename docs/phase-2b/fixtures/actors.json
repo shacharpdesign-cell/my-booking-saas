@@ -1,0 +1,23 @@
+{
+  "warning": "SYNTHETIC TEST DATA ONLY; DO NOT RUN AGAINST PRODUCTION",
+  "actors": [
+    {
+      "key": "PLATFORM_ADMIN",
+      "authUserId": "a0000000-0000-4000-8000-000000000003",
+      "platformAdminGrant": false,
+      "businessMemberships": []
+    },
+    {
+      "key": "OWNER_A",
+      "authUserId": "a0000000-0000-4000-8000-000000000001",
+      "platformAdminGrant": false,
+      "businessMemberships": ["BUSINESS_A"]
+    },
+    {
+      "key": "OWNER_B",
+      "authUserId": "a0000000-0000-4000-8000-000000000002",
+      "platformAdminGrant": false,
+      "businessMemberships": ["BUSINESS_B"]
+    }
+  ]
+}

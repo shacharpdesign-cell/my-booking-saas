@@ -1,0 +1,26 @@
+name: phase2-isolated
+
+services:
+  db:
+    image: postgres:17.6-bookworm
+    container_name: phase2-isolated-${PHASE2_RUN_ID:-manual}
+    network_mode: none
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - phase2-pgdata:/var/lib/postgresql/data
+      - ./bootstrap:/phase2/bootstrap:ro
+      - ../docs:/workspace/docs:ro
+      - ./:/workspace/.phase2-test:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+volumes:
+  phase2-pgdata:

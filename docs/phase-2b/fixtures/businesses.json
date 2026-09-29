@@ -1,0 +1,20 @@
+{
+  "warning": "SYNTHETIC TEST DATA ONLY; DO NOT RUN AGAINST PRODUCTION",
+  "businesses": [
+    {
+      "key": "BUSINESS_A",
+      "profileId": "a0000000-0000-4000-8000-000000000001",
+      "ownerKey": "OWNER_A",
+      "category": "barber",
+      "slotIntervalMinutes": 15
+    },
+    {
+      "key": "BUSINESS_B",
+      "profileId": "a0000000-0000-4000-8000-000000000002",
+      "ownerKey": "OWNER_B",
+      "category": "nail_technician",
+      "slotIntervalMinutes": 20
+    }
+  ],
+  "categoryPersistencePhase": "2C"
+}

@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/.phase2-test/.work/
 
 # next.js
 /.next/
@@ -40,3 +41,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+.vercel
+.env*
