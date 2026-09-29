@@ -1,7 +1,9 @@
 'use client';
+import Image from 'next/image';
 import { useEffect, useState, use } from 'react';
 import { getSupabase } from '../../lib/supabase';
 import { sendWhatsAppNotification } from '../../lib/notification';
+import davidHemoLogo from '../../logos/David Hemo.png';
 
 export default function BusinessProfile({ params }) {
   const resolvedParams = use(params); const slug = resolvedParams?.slug;
@@ -97,52 +99,270 @@ export default function BusinessProfile({ params }) {
     }
   };
 
-  if (loading) return <div className="flex h-screen items-center justify-center text-stone-900 bg-neutral-50 font-sans text-sm font-medium">טוען...</div>;
-  if (pageError) return <div role="alert" className="p-8 text-center text-rose-700" dir="rtl">{pageError}</div>;
-  if (!business) return <div className="flex h-screen items-center justify-center text-stone-400 font-medium bg-neutral-50">העסק לא נמצא</div>;
+  const bookingSteps = ['שירות', 'מועד', 'פרטים'];
+  const activeStep = !selectedService ? 0 : !selectedTime ? 1 : 2;
+  const formatPrice = price => new Intl.NumberFormat('he-IL', {
+    style: 'currency', currency: 'ILS', maximumFractionDigits: 0,
+  }).format(Number(price));
+  const selectedDateLabel = selectedDate
+    ? new Intl.DateTimeFormat('he-IL', {
+      weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
+    }).format(new Date(`${selectedDate}T12:00:00Z`))
+    : '';
+
+  if (loading) return (
+    <main dir="rtl" className="flex min-h-svh items-center justify-center bg-[#f7f2ee] px-4 text-[#38252b]">
+      <div className="flex items-center gap-3 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] px-5 py-4 text-sm text-[#806d70] shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
+        <span className="size-2 animate-pulse rounded-full bg-[#a87d67]" aria-hidden="true" />
+        <span role="status">טוען את פרטי העסק...</span>
+      </div>
+    </main>
+  );
+
+  if (pageError || !business) return (
+    <main dir="rtl" className="flex min-h-svh items-center justify-center bg-[#f7f2ee] px-4 py-10 text-[#38252b]">
+      <section className="w-full max-w-md overflow-hidden rounded-2xl border border-[#eadbd2] bg-[#fffdfa] text-center shadow-[0_18px_46px_rgba(69,32,43,0.10)]">
+        <div className="h-1 bg-gradient-to-l from-[#5a2439] via-[#ead8ca] to-[#ad8262]" />
+        <div className="px-6 py-9">
+          <Image src={davidHemoLogo} alt="David Hemo" width={76} height={76} className="mx-auto mb-5 size-[76px] rounded-full border border-[#dfcfc5] bg-white object-contain p-1" />
+          <h1 className="text-xl font-semibold text-[#4c1b2b]">{pageError ? 'לא ניתן לטעון את העמוד' : 'העסק לא נמצא'}</h1>
+          <p role={pageError ? 'alert' : 'status'} className="mt-2 text-sm leading-6 text-[#837176]">
+            {pageError || 'הקישור אינו זמין כרגע.'}
+          </p>
+        </div>
+      </section>
+    </main>
+  );
 
   return (
-    <div className="min-h-screen bg-neutral-50 py-10 px-4 text-right antialiased font-sans" dir="rtl">
-      <div className="max-w-md mx-auto bg-white rounded-[2.5rem] shadow-2xl overflow-hidden border border-neutral-200/60">
-        <div className="bg-neutral-900 text-white pt-12 pb-8 text-center px-6 relative">
-          <h1 className="text-2xl font-bold text-white mb-1.5">{business.business_name}</h1>
-          <p className="text-neutral-400 text-xs">קביעת תור פרימיום מהירה בנייד</p>
-        </div>
-        {business.gallery_urls && business.gallery_urls.length > 0 && (
-          <div className="p-3 border-b border-neutral-100 bg-white px-6">
-            <span className="text-[9px] font-bold text-neutral-400 block mb-1.5 tracking-wider">📸 מהסטודיו:</span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {business.gallery_urls.map((url, i) => (
-                <div key={i} className="aspect-[16/7] max-h-[45px] rounded-lg overflow-hidden bg-neutral-50 border border-neutral-200/40 shadow-sm"><img src={url} alt="גלריה" className="w-full h-full object-cover" /></div>
-              ))}
-            </div>
+    <main dir="rtl" className="relative min-h-svh overflow-x-hidden bg-[#f7f2ee] px-4 pb-10 pt-5 text-[#38252b] sm:px-7 sm:pt-8">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_5%_0%,rgba(223,197,184,0.35),transparent_34%),radial-gradient(ellipse_at_95%_75%,rgba(225,210,192,0.24),transparent_30%)]" />
+      <div className="relative mx-auto max-w-[1120px]">
+        <header className="mb-8 flex items-center gap-4 sm:mb-10">
+          <div className="grid size-[68px] shrink-0 place-items-center rounded-full border border-[#dfcfc5] bg-[#fffdfb] shadow-[0_7px_20px_rgba(66,35,44,0.08)] sm:size-[80px]">
+            <Image src={davidHemoLogo} alt="David Hemo" priority className="size-[58px] object-contain sm:size-[68px]" />
           </div>
-        )}
-        <div className="p-4 bg-neutral-50 border-b border-neutral-100 px-6">
-          <a href={`https://www.waze.com/ul?q=${encodeURIComponent(business.address || 'דיזנגוף 120, תל אביב')}&navigate=yes`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 text-xs"><div className="w-8 h-8 bg-neutral-900 text-white rounded-xl flex items-center justify-center font-bold">📍</div><div><span className="font-bold text-neutral-900 block">מיקום העסק (לחצי לניווט ב-Waze):</span><span className="text-neutral-500 underline">{business.address || 'דיזנגוף 120, תל אביב'}</span></div></a>
-        </div>
-        <div className="p-6">
-          {bookingError && <p role="alert" className="mb-4 text-sm text-rose-700">{bookingError}</p>}
-          {bookingSuccess ? (
-            <div className="text-center py-8"><div className="w-14 h-14 bg-neutral-900 text-white text-lg rounded-full flex items-center justify-center mx-auto mb-4 shadow-lg">✓</div><h2 className="text-xl font-bold text-neutral-900 mb-1.5">התור נקבע בהצלחה</h2><button onClick={() => { setBookingSuccess(false); setSelectedService(null); setSelectedDate(''); setSelectedTime(''); setBookingError(''); }} className="w-full bg-neutral-900 text-white text-xs font-bold py-3.5 rounded-xl">שריון תור חדש</button></div>
-          ) : !selectedService ? (
-            <div className="space-y-3.5"><h2 className="font-bold text-neutral-900 text-sm tracking-wide mb-3">⚡ 1. בחרי טיפול:</h2>
-              {services.map(s => (<div key={s.id} onClick={() => setSelectedService(s)} className="border border-neutral-100 rounded-2xl p-4 flex justify-between items-center cursor-pointer bg-neutral-50/50 hover:bg-white hover:border-neutral-900 hover:shadow-xl transition-all duration-300"><div><h3 className="font-bold text-neutral-900 text-sm">{s.name}</h3><p className="text-neutral-400 text-[11px]">⏱️ {s.duration_minutes} דקות</p></div><span className="font-bold text-neutral-950 text-lg">₪{s.price}</span></div>))}
-            </div>
-          ) : (
-            <div><button onClick={() => { setSelectedService(null); setSelectedDate(''); setSelectedTime(''); setBookingError(''); }} className="text-[11px] font-bold text-neutral-500 bg-neutral-100 px-3 py-1.5 rounded-lg mb-5">← חזרה</button>
-              <form onSubmit={handleBook} className="space-y-5">
-                <div><label className="block text-xs font-bold text-neutral-700 mb-1.5">📅 2. בחר תאריך:</label><input type="date" required min={new Date().toISOString().split('T')[0]} value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setSelectedTime(''); setAvailableSlots([]); setBookingError(''); }} className="w-full border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 text-xs font-bold" /></div>
-                {slotsLoading && <p role="status" className="text-sm">בודק זמינות...</p>}
-                {slotError && <div role="alert" className="text-sm text-rose-700">{slotError} <button type="button" onClick={() => setSlotAttempt(value => value + 1)} className="underline">נסו שוב</button></div>}
-                {selectedDate && !slotsLoading && !slotError && availableSlots.length === 0 && <p className="text-xs text-rose-500 font-bold text-center py-4 bg-rose-50 rounded-xl">❌ אופס! אין שעות פנויות ביום זה.</p>}
-                {selectedDate && !slotsLoading && !slotError && availableSlots.length > 0 && (<div><label className="block text-xs font-bold text-neutral-700 mb-2">⏰ 3. בחר שעה:</label><div className="grid grid-cols-4 gap-2">{availableSlots.map(t => <button type="button" key={t} onClick={() => setSelectedTime(t)} className={`p-2.5 text-xs font-bold rounded-xl border text-center transition-all ${selectedTime === t ? 'bg-neutral-900 text-white' : 'bg-white text-slate-700'}`}>{t}</button>)}</div></div>)}
-                {selectedTime && (<div className="space-y-3.5 pt-4 border-t border-neutral-100"><input type="text" required value={customerName} onChange={e => setCustomerName(e.target.value)} className="w-full border border-neutral-200 rounded-xl p-3 text-xs focus:outline-neutral-900" placeholder="שם מלא" /><input type="tel" required value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} className="w-full border border-neutral-200 rounded-xl p-3 text-xs text-left" dir="ltr" placeholder="מספר נייד" /><button type="submit" disabled={bookingLoading || slotsLoading} className="w-full bg-neutral-900 text-white font-bold py-3.5 rounded-xl text-xs">✓ קבע תור</button></div>)}
-              </form>
-            </div>
+          <div className="min-w-0">
+            <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#987f70]">קביעת תורים</p>
+            <h1 className="truncate text-xl font-semibold text-[#512135] sm:text-[26px]">{business.business_name}</h1>
+            <p className="mt-1 text-xs text-[#877477]">הזמנה ישירה מול העסק</p>
+          </div>
+        </header>
+
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3 sm:mb-6">
+          <div>
+            <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">הזמנה אונליין</p>
+            <h2 className="text-[25px] font-semibold leading-tight text-[#4c2031] sm:text-[30px]">קביעת תור</h2>
+          </div>
+          {selectedService && (
+            <p className="rounded-full border border-[#e5d5cb] bg-[#fffdfa]/80 px-3 py-1.5 text-xs text-[#7e696c]">
+              {selectedService.name}
+            </p>
           )}
         </div>
+
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-6">
+          <section className="overflow-hidden rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 shadow-[0_12px_34px_rgba(75,38,46,0.07)]">
+            <div className="border-b border-[#f0e5de] px-5 py-5 sm:px-7">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="mb-1 text-[10px] font-semibold tracking-[0.12em] text-[#a18476]">{`שלב ${activeStep + 1} מתוך ${bookingSteps.length}`}</p>
+                  <h3 className="text-base font-semibold text-[#4c2031]">
+                    {!selectedService ? 'בחירת שירות' : !selectedDate ? 'בחירת תאריך ושעה' : !selectedTime ? 'בחירת שעה' : 'פרטי המזמינ/ה'}
+                  </h3>
+                </div>
+                {selectedService && (
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedService(null); setSelectedDate(''); setSelectedTime(''); setBookingError(''); }}
+                    className="shrink-0 rounded-lg px-3 py-2 text-xs font-medium text-[#805d65] transition hover:bg-[#f8efea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867]"
+                  >
+                    חזרה לשירותים
+                  </button>
+                )}
+              </div>
+              <div aria-label="התקדמות בהזמנה" className="grid grid-cols-3 gap-2">
+                {bookingSteps.map((step, index) => (
+                  <div key={step} aria-current={index === activeStep ? 'step' : undefined} className={`flex items-center gap-2 border-b-2 pb-2 text-[11px] ${index <= activeStep ? 'border-[#5a2439] font-semibold text-[#5a2439]' : 'border-[#eadbd2] text-[#a18d8b]'}`}>
+                    <span className={`grid size-5 shrink-0 place-items-center rounded-full text-[10px] ${index <= activeStep ? 'bg-[#5a2439] text-white' : 'bg-[#f0e6e0] text-[#9a8580]'}`}>{index + 1}</span>
+                    <span>{step}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {bookingError && <p role="alert" className="mx-5 mt-5 rounded-xl border border-[#e7c8c3] bg-[#fff5f2] px-4 py-3 text-sm text-[#843e47] sm:mx-7">{bookingError}</p>}
+
+            {bookingSuccess ? (
+              <div className="px-6 py-10 text-center sm:px-10">
+                <span className="mx-auto grid size-14 place-items-center rounded-full bg-[#edf2e9] text-xl font-semibold text-[#59704c]" aria-hidden="true">✓</span>
+                <h3 className="mt-4 text-xl font-semibold text-[#4c2031]">התור נקבע בהצלחה</h3>
+                <p className="mt-2 text-sm text-[#806d70]">{selectedService?.name} · {selectedDate} · {selectedTime}</p>
+                <button
+                  type="button"
+                  onClick={() => { setBookingSuccess(false); setSelectedService(null); setSelectedDate(''); setSelectedTime(''); setBookingError(''); }}
+                  className="mt-6 min-h-11 w-full rounded-xl bg-[#5a2439] px-5 py-3 text-sm font-semibold text-white shadow-[0_9px_20px_rgba(88,35,56,0.16)] transition hover:bg-[#6b2d44] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 sm:w-auto"
+                >
+                  שריון תור חדש
+                </button>
+              </div>
+            ) : !selectedService ? (
+              <div className="p-5 sm:p-7">
+                {services.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#d9c8bd] bg-[#faf6f2] px-4 py-8 text-center text-sm text-[#846f70]">לא הוגדרו שירותים להזמנה כרגע.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {services.map(service => (
+                      <button
+                        key={service.id}
+                        type="button"
+                        onClick={() => setSelectedService(service)}
+                        className="flex min-h-[76px] w-full items-center justify-between gap-4 rounded-xl border border-[#eadbd2] bg-white px-4 py-3.5 text-right transition hover:border-[#c9a895] hover:bg-[#fffdfa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] sm:px-5"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-[#4b2733] sm:text-base">{service.name}</span>
+                          <span className="mt-1 block text-xs text-[#887477]">{service.duration_minutes} דקות</span>
+                        </span>
+                        <span className="shrink-0 text-sm font-semibold text-[#755444]">{formatPrice(service.price)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleBook} className="space-y-6 p-5 sm:p-7">
+                <div>
+                  <label htmlFor="booking-date" className="mb-2 block text-xs font-semibold text-[#6e595d]">תאריך</label>
+                  <input
+                    id="booking-date"
+                    type="date"
+                    required
+                    min={new Date().toISOString().split('T')[0]}
+                    value={selectedDate}
+                    onChange={event => { setSelectedDate(event.target.value); setSelectedTime(''); setAvailableSlots([]); setBookingError(''); }}
+                    className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]"
+                  />
+                </div>
+
+                {slotsLoading && <p role="status" className="rounded-xl bg-[#f8f0eb] px-4 py-3 text-sm text-[#806d70]">בודקים שעות פנויות...</p>}
+                {slotError && (
+                  <div role="alert" className="rounded-xl border border-[#e7c8c3] bg-[#fff5f2] px-4 py-3 text-sm text-[#843e47]">
+                    {slotError}{' '}
+                    <button type="button" onClick={() => setSlotAttempt(value => value + 1)} className="font-semibold underline underline-offset-4">נסו שוב</button>
+                  </div>
+                )}
+                {selectedDate && !slotsLoading && !slotError && availableSlots.length === 0 && (
+                  <p role="status" className="rounded-xl border border-[#eadbd2] bg-[#faf6f2] px-4 py-4 text-center text-sm text-[#846f70]">אין שעות פנויות בתאריך הזה.</p>
+                )}
+                {selectedDate && !slotsLoading && !slotError && availableSlots.length > 0 && (
+                  <fieldset>
+                    <legend className="mb-2.5 text-xs font-semibold text-[#6e595d]">שעה</legend>
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                      {availableSlots.map(time => (
+                        <button
+                          key={time}
+                          type="button"
+                          aria-pressed={selectedTime === time}
+                          onClick={() => { setSelectedTime(time); setBookingError(''); }}
+                          className={`min-h-10 rounded-lg border px-2 py-2 text-sm font-medium tabular-nums transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] ${selectedTime === time ? 'border-[#5a2439] bg-[#5a2439] text-white' : 'border-[#e5d5cb] bg-white text-[#684150] hover:bg-[#f8efea]'}`}
+                        >
+                          {time}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
+
+                {selectedTime && (
+                  <div className="space-y-4 border-t border-[#f0e5de] pt-5">
+                    <div>
+                      <label htmlFor="customer-name" className="mb-1.5 block text-xs font-semibold text-[#6e595d]">שם מלא</label>
+                      <input
+                        id="customer-name"
+                        type="text"
+                        autoComplete="name"
+                        required
+                        value={customerName}
+                        onChange={event => setCustomerName(event.target.value)}
+                        className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]"
+                        placeholder="השם שלך"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="customer-phone" className="mb-1.5 block text-xs font-semibold text-[#6e595d]">טלפון נייד</label>
+                      <input
+                        id="customer-phone"
+                        type="tel"
+                        autoComplete="tel"
+                        inputMode="tel"
+                        dir="ltr"
+                        required
+                        value={customerPhone}
+                        onChange={event => setCustomerPhone(event.target.value)}
+                        className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-left text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]"
+                        placeholder="050-0000000"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={bookingLoading || slotsLoading}
+                      className="min-h-12 w-full rounded-xl bg-[#5a2439] px-5 py-3 text-sm font-semibold text-white shadow-[0_9px_20px_rgba(88,35,56,0.16)] transition hover:bg-[#6b2d44] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+                    >
+                      {bookingLoading ? 'שומרים את התור...' : 'אישור וקביעת תור'}
+                    </button>
+                  </div>
+                )}
+              </form>
+            )}
+          </section>
+
+          <aside className="space-y-4">
+            <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
+              <p className="mb-2 text-[10px] font-semibold tracking-[0.12em] text-[#a18476]">פרטי העסק</p>
+              <h2 className="text-base font-semibold text-[#4c2031]">{business.business_name}</h2>
+              {business.address ? (
+                <a
+                  href={`https://www.waze.com/ul?q=${encodeURIComponent(business.address)}&navigate=yes`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-4 flex items-start gap-3 rounded-xl bg-[#f8f0eb] p-3 text-xs text-[#725d5e] transition hover:bg-[#f3e8e1]"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-base text-[#704251]" aria-hidden="true">⌖</span>
+                  <span className="min-w-0">
+                    <span className="block font-medium">כתובת העסק</span>
+                    <span className="mt-0.5 block break-words text-[#897477]">{business.address}</span>
+                    <span className="mt-2 block font-medium text-[#684150] underline decoration-[#d5bcae] underline-offset-4">פתיחה ב-Waze</span>
+                  </span>
+                </a>
+              ) : (
+                <p className="mt-3 text-xs text-[#a18d8b]">כתובת לא זמינה</p>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
+              <p className="mb-3 text-[10px] font-semibold tracking-[0.12em] text-[#a18476]">פרטי התור</p>
+              {selectedService ? (
+                <>
+                  <h2 className="text-sm font-semibold text-[#4b2733]">{selectedService.name}</h2>
+                  <div className="mt-3 space-y-2 border-t border-[#f0e5de] pt-3 text-xs text-[#806c6e]">
+                    <p className="flex items-center justify-between gap-3"><span>משך</span><span className="font-medium text-[#63434b]">{selectedService.duration_minutes} דקות</span></p>
+                    <p className="flex items-center justify-between gap-3"><span>מחיר</span><span className="font-semibold text-[#755444]">{formatPrice(selectedService.price)}</span></p>
+                    {selectedDate && <p className="flex items-center justify-between gap-3"><span>תאריך</span><span className="text-left font-medium text-[#63434b]">{selectedDateLabel}</span></p>}
+                    {selectedTime && <p className="flex items-center justify-between gap-3"><span>שעה</span><span className="font-medium tabular-nums text-[#63434b]">{selectedTime}</span></p>}
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs leading-5 text-[#897477]">{services.length ? '—' : 'אין שירותים זמינים כרגע.'}</p>
+              )}
+            </section>
+          </aside>
+        </div>
+
+        <footer className="mt-7 flex items-center justify-center gap-2 text-[10px] text-[#9a8580]">
+          <span className="size-1 rounded-full bg-[#b79477]" aria-hidden="true" />
+          <span>הזמנות אונליין · {business.business_name}</span>
+        </footer>
       </div>
-    </div>
+    </main>
   );
 }
