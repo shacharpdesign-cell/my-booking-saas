@@ -1,82 +1,264 @@
 'use client';
-import { useState, type FormEvent } from 'react';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
+import type { AuthChangeEvent } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/supabase';
 
-export default function Home() {
-  const router = useRouter(); const [isLogin, setIsLogin] = useState(true);
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
-  const [businessName, setBusinessName] = useState(''); const [slug, setSlug] = useState('');
-  const [loading, setLoading] = useState(false); const [msg, setMsg] = useState({ type: '', text: '' });
+type AuthMode = 'login' | 'signup' | 'forgot' | 'recovery';
+type Message = { type: 'success' | 'error'; text: string } | null;
 
-  const handleAuth = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault(); setLoading(true); setMsg({ type: '', text: '' });
+export default function Home() {
+  const router = useRouter();
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [businessName, setBusinessName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState<Message>(null);
+
+  useEffect(() => {
+    let unsubscribe = () => {};
+
     try {
       const supabase = getSupabase();
-      if (isLogin) {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-        setMsg({ type: 's', text: 'התחברת בהצלחה! מועבר ללוח הניהול...' });
-        setTimeout(() => router.push('/panel'), 1200);
-      } else {
-        const { data, error: authError } = await supabase.auth.signUp({ email, password });
-        if (authError) throw authError; if (!data?.user) throw new Error('תקלה ברישום');
-        const cleanSlug = slug.toLowerCase().trim().replace(/\s+/g, '-');
-        const { error: pError } = await supabase.from('profiles').insert([{ id: data.user.id, business_name: businessName, slug: cleanSlug }]);
-        if (pError) throw pError;
-        setMsg({ type: 's', text: 'הסטודיו נרשם בהצלחה! מעביר אותך להתחברות...' });
-        setTimeout(() => { setIsLogin(true); setBusinessName(''); setSlug(''); }, 2000);
-      }
-    } catch (err) { setMsg({ type: 'e', text: err instanceof Error ? err.message : 'אופס! משהו השתבש.' }); } finally { setLoading(false); }
+      const { data } = supabase.auth.onAuthStateChange((event: AuthChangeEvent) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          setMode('recovery');
+          setPassword('');
+          setMessage({ type: 'success', text: 'בחרי סיסמה חדשה לחשבון העסק.' });
+        }
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
+    } catch {
+      // The submit handler reports missing Supabase configuration.
+    }
+
+    return unsubscribe;
+  }, []);
+
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setPassword('');
+    setMessage(null);
   };
 
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setLoading(true);
+    setMessage(null);
+
+    try {
+      const supabase = getSupabase();
+
+      if (mode === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        setMessage({ type: 'success', text: 'התחברת בהצלחה. מעבירים אותך לניהול העסק...' });
+        window.setTimeout(() => router.push('/panel'), 800);
+      } else if (mode === 'signup') {
+        const { data, error: authError } = await supabase.auth.signUp({ email, password });
+        if (authError) throw authError;
+        if (!data.user) throw new Error('לא ניתן ליצור את החשבון כרגע. נסי שוב.');
+
+        const cleanSlug = slug.toLowerCase().trim().replace(/\s+/g, '-');
+        const { error: profileError } = await supabase.from('profiles').insert([{
+          id: data.user.id,
+          business_name: businessName.trim(),
+          slug: cleanSlug,
+        }]);
+        if (profileError) throw profileError;
+
+        setMode('login');
+        setPassword('');
+        setMessage({ type: 'success', text: 'העסק נפתח. אפשר להתחבר עם פרטי החשבון שיצרת.' });
+      } else if (mode === 'forgot') {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/`,
+        });
+        if (error) throw error;
+        setMessage({ type: 'success', text: 'אם החשבון קיים, נשלח אליו קישור לאיפוס הסיסמה.' });
+      } else {
+        const { error } = await supabase.auth.updateUser({ password });
+        if (error) throw error;
+        setMode('login');
+        setPassword('');
+        setMessage({ type: 'success', text: 'הסיסמה עודכנה. אפשר להתחבר עכשיו.' });
+      }
+    } catch (error) {
+      setMessage({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'אירעה שגיאה. נסי שוב.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const title = mode === 'signup'
+    ? 'פותחים עסק חדש'
+    : mode === 'forgot'
+      ? 'איפוס סיסמה'
+      : mode === 'recovery'
+        ? 'סיסמה חדשה'
+        : 'התחברות למערכת';
+
+  const description = mode === 'signup'
+    ? 'פרטי העסק וחשבון הגישה שלך'
+    : mode === 'forgot'
+      ? 'נשלח קישור לאיפוס לכתובת הדוא״ל של החשבון'
+      : mode === 'recovery'
+        ? 'בחרי סיסמה חדשה לחשבון העסק'
+        : 'כל מה שצריך לניהול העסק, במקום אחד';
+
   return (
-    <div className="min-h-screen bg-[#fff8f8] flex flex-col justify-center py-12 px-4 relative overflow-hidden text-right antialiased font-sans" dir="rtl">
-      <div className="absolute -top-10 -right-8 w-56 h-56 rounded-full bg-[#fdc9af]/45 blur-3xl pointer-events-none -z-10"></div>
-      <div className="absolute top-1/3 -left-10 w-60 h-60 rounded-full bg-[#eddfe2]/60 blur-3xl pointer-events-none -z-10"></div>
-      <div className="absolute bottom-10 right-1/4 w-48 h-48 rounded-full bg-[#ffd9e1]/40 blur-3xl pointer-events-none -z-10"></div>
-      
-      <div className="w-full max-w-md mx-auto relative select-none">
-      <header className="flex flex-col items-center text-center mt-2 mb-5">
-          <div className="relative flex items-center justify-center mb-2">
-            {/* קופסת לוגו מיקרוסקופית יוקרתית וחסינת גודל */}
-            <div className="w-10 h-10 rounded-full bg-white shadow-sm ring-1 ring-[#d7c1c5]/20 flex items-center justify-center overflow-hidden">
-              <img 
-                alt="LUMIERA Logo" 
-                className="max-w-[40px] max-h-[40px] object-contain" 
-                src="/logo.png" 
-              />
-            </div>
+    <main
+      dir="rtl"
+      className="relative isolate flex min-h-svh items-center justify-center overflow-hidden bg-[#f7f2ee] px-4 py-10 text-[#321b22]"
+      style={{
+        backgroundImage: 'radial-gradient(ellipse at 14% 16%, rgba(226, 194, 183, 0.35), transparent 34%), radial-gradient(ellipse at 88% 84%, rgba(222, 204, 181, 0.28), transparent 33%), linear-gradient(145deg, #faf7f3 0%, #f4ebe7 52%, #f8f3ed 100%)',
+      }}
+    >
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 opacity-[0.16] [background-image:linear-gradient(rgba(96,49,61,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(96,49,61,0.08)_1px,transparent_1px)] [background-size:72px_72px] [mask-image:linear-gradient(to_bottom,black,transparent_75%)]" />
+
+      <section className="w-full max-w-[430px]">
+        <header className="mb-7 text-center sm:mb-8">
+          <div className="mx-auto mb-5 grid size-[76px] place-items-center rounded-full border border-[#d8c7bb] bg-[#fffdfb]/85 shadow-[0_10px_28px_rgba(75,35,46,0.10)] ring-4 ring-white/40">
+            <Image src="/logo.png" alt="LUMIERA" width={58} height={58} priority className="size-[58px] rounded-full object-contain" />
           </div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#fef0f3] text-[#7c5641] border border-[#d7c1c5]/50 mb-2 shadow-sm">
-            <span className="w-1 h-1 rounded-full bg-[#8f485d]"></span>
-            <span className="text-[10px] font-bold tracking-wide">סטודיו בוטיק לשיער ועיצוב ציפורניים</span>
-          </div>
-          <h1 className="text-[22px] font-black text-[#3f081d] mb-0.5">{isLogin ? 'התחברות לאזור האישי' : 'רישום סטוジオ חדש'}</h1>
-          <p className="text-[11.5px] text-[#524346] max-w-xs px-2">{isLogin ? 'צפייה בתורים עתידיים, היסטוריית טיפולים וניהול ה-CRM' : 'הקימי אתר תורים יוקרתי ומערכת ניהול מותאמת בתוך 2 דקות'}</p>
+          <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#947b68]" dir="ltr">
+            LUMIERA · BUSINESS STUDIO
+          </p>
+          <h1 className="text-[30px] font-semibold leading-tight text-[#4c1b2b] sm:text-[34px]">
+            ניהול העסק שלך, במקום אחד
+          </h1>
+          <p className="mt-2 text-sm leading-6 text-[#76656a]">תורים, לקוחות, שירותים ו-Smart Fill</p>
         </header>
 
-        <div className="w-full bg-[#fef0f3] p-1 rounded-full flex items-center mb-5 border border-[#d7c1c5]/40 shadow-inner">
-          <button type="button" onClick={() => { setIsLogin(true); setMsg({ type: '', text: '' }); }} className={`flex-1 py-2 px-3 rounded-full text-center text-[12px] font-bold transition-all ${isLogin ? 'bg-white text-[#3f081d] shadow-md' : 'text-[#524346]'}`}>🔑 כניסה לעסק</button>
-          <button type="button" onClick={() => { setIsLogin(false); setMsg({ type: '', text: '' }); }} className={`flex-1 py-2 px-3 rounded-full text-center text-[12px] font-bold transition-all ${!isLogin ? 'bg-white text-[#3f081d] shadow-md' : 'text-[#524346]'}`}>✨ פתיחת סטודיו</button>
+        <div className="overflow-hidden rounded-[24px] border border-[#e7d9d1] bg-[#fffdfb]/95 shadow-[0_24px_70px_rgba(69,32,43,0.13)] backdrop-blur-sm">
+          <div className="h-[3px] bg-gradient-to-l from-[#ad8262] via-[#ead8ca] to-[#5a2032]" />
+          <div className="p-6 sm:p-8">
+            <div className="mb-6 text-right">
+              <p className="mb-1 text-[11px] font-medium text-[#a18272]">אזור לבעלי ובעלות עסקים</p>
+              <h2 className="text-xl font-semibold text-[#3f1b26]">{title}</h2>
+              <p className="mt-1 text-xs leading-5 text-[#837176]">{description}</p>
+            </div>
+
+            {message && (
+              <div
+                role={message.type === 'error' ? 'alert' : 'status'}
+                className={`mb-5 rounded-xl border px-4 py-3 text-sm leading-6 ${message.type === 'error' ? 'border-[#e8c5c5] bg-[#fff4f2] text-[#8a3540]' : 'border-[#d9e5d8] bg-[#f5f8f2] text-[#48634b]'}`}
+              >
+                {message.text}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'signup' && (
+                <>
+                  <div>
+                    <label htmlFor="business-name" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">שם העסק</label>
+                    <input
+                      id="business-name"
+                      autoComplete="organization"
+                      required
+                      value={businessName}
+                      onChange={event => setBusinessName(event.target.value)}
+                      className="auth-input"
+                      placeholder="לדוגמה: הסטודיו של נועה"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="business-slug" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">כתובת לעמוד העסק</label>
+                    <input
+                      id="business-slug"
+                      autoComplete="url"
+                      required
+                      value={slug}
+                      onChange={event => setSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                      className="auth-input text-left"
+                      dir="ltr"
+                      placeholder="noa-studio"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label htmlFor="email" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">כתובת אימייל</label>
+                <input
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={event => setEmail(event.target.value)}
+                  className="auth-input text-left"
+                  dir="ltr"
+                  placeholder="name@example.com"
+                />
+              </div>
+
+              {mode !== 'forgot' && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-3">
+                    <label htmlFor="password" className="block text-xs font-semibold text-[#5c454b]">
+                      {mode === 'recovery' ? 'סיסמה חדשה' : 'סיסמה'}
+                    </label>
+                    {mode === 'login' && (
+                      <button type="button" onClick={() => switchMode('forgot')} className="text-xs font-medium text-[#8a5f62] underline decoration-[#d9c2b8] underline-offset-4 hover:text-[#5a2032]">
+                        שכחת סיסמה?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="password"
+                    type="password"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={event => setPassword(event.target.value)}
+                    className="auth-input text-left"
+                    dir="ltr"
+                    placeholder="לפחות 6 תווים"
+                  />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="mt-2 w-full rounded-xl bg-[#552034] px-5 py-3.5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(85,32,52,0.20)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#64283e] hover:shadow-[0_14px_28px_rgba(85,32,52,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 disabled:translate-y-0 disabled:cursor-wait disabled:opacity-65"
+              >
+                {loading ? 'מעבדת את הבקשה...' : mode === 'login' ? 'התחברות' : mode === 'signup' ? 'פתיחת עסק חדש' : mode === 'forgot' ? 'שליחת קישור לאיפוס' : 'עדכון סיסמה'}
+              </button>
+            </form>
+
+            <div className="mt-6 border-t border-[#eee4de] pt-5 text-center text-sm">
+              {mode === 'login' ? (
+                <p className="text-[#79686c]">
+                  עדיין אין לך חשבון?{' '}
+                  <button type="button" onClick={() => switchMode('signup')} className="font-semibold text-[#64283e] underline decoration-[#d5bcae] underline-offset-4 hover:text-[#4c1b2b]">
+                    פתיחת עסק חדש
+                  </button>
+                </p>
+              ) : (
+                <button type="button" onClick={() => switchMode('login')} className="font-semibold text-[#64283e] underline decoration-[#d5bcae] underline-offset-4 hover:text-[#4c1b2b]">
+                  חזרה להתחברות
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
-        <div className="w-full bg-white rounded-3xl p-6 shadow-[0_10px_30px_rgba(90,30,50,0.06)] border border-[#d7c1c5]/40 relative overflow-hidden">
-          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-l from-[#7c5641] via-[#eebca2] to-[#3f081d]"></div>
-          {msg.text && <div className={`mb-4 p-3 rounded-2xl text-xs font-bold text-center border ${msg.type === 's' ? 'bg-[#3f081d] text-white' : 'bg-rose-50 text-rose-700 border-rose-100'}`}>{msg.text}</div>}
-          <form onSubmit={handleAuth} className="flex flex-col gap-4">
-            {!isLogin && (
-              <>
-                <div><label className="text-[12px] text-[#201a1c] font-bold block mb-1">שם הסטודיו:</label><input type="text" required value={businessName} onChange={e => setBusinessName(e.target.value)} className="w-full border border-[#d7c1c5]/60 rounded-xl p-3 text-xs text-neutral-800" placeholder="למשל: לומיירה סלון" /></div>
-                <div><label className="text-[12px] text-[#201a1c] font-bold block mb-1">כתובת האתר (Slug):</label><input type="text" required value={slug} onChange={e => setSlug(e.target.value.replace(/[^a-zA-Z0-9-]/g, ''))} className="w-full border border-[#d7c1c5]/60 rounded-xl p-3 text-xs text-left font-mono font-bold text-neutral-800" dir="ltr" placeholder="lumiera-salon" /></div>
-              </>
-            )}
-            <div><label className="text-[12px] text-[#201a1c] font-bold block mb-1">כתובת אימייל:</label><input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full border border-[#d7c1c5]/60 rounded-xl p-3 text-xs text-left text-neutral-800" dir="ltr" placeholder="your-email@example.com" /></div>
-            <div><label className="text-[12px] text-[#201a1c] font-bold block mb-1">סיסמה אישית:</label><input type="password" required minLength={6} value={password} onChange={e => setPassword(e.target.value)} className="w-full border border-[#d7c1c5]/60 rounded-xl p-3 text-xs text-left text-neutral-800" dir="ltr" placeholder="••••••" /></div>
-            <button type="submit" disabled={loading} className="w-full bg-[#3f081d] hover:bg-[#5a1e32] text-white font-bold py-3.5 rounded-2xl text-xs tracking-widest transition-all mt-3 shadow-lg uppercase">{loading ? 'מעבד נתונים...' : isLogin ? 'התחברות למערכת' : 'הרשמה ופתיחת הסטודיו'}</button>
-          </form>
-        </div>
-      </div>
-    </div>
+        <footer className="mt-6 flex items-center justify-center gap-2 text-[11px] text-[#8d7a78]">
+          <span className="size-1 rounded-full bg-[#b79477]" aria-hidden="true" />
+          <span>מערכת ניהול לעסקים בתחום היופי והטיפוח</span>
+        </footer>
+      </section>
+    </main>
   );
 }
