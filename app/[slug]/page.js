@@ -12,6 +12,7 @@ export default function BusinessProfile({ params }) {
   const [availableSlots, setAvailableSlots] = useState([]); const [selectedTime, setSelectedTime] = useState('');
   const [customerName, setCustomerName] = useState(''); const [customerPhone, setCustomerPhone] = useState('');
   const [bookingLoading, setBookingLoading] = useState(false); const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [managementToken, setManagementToken] = useState(''); const [managementLinkCopied, setManagementLinkCopied] = useState(false);
 
   const [pageError, setPageError] = useState('');
   const [slotError, setSlotError] = useState('');
@@ -26,13 +27,20 @@ export default function BusinessProfile({ params }) {
       setPageError('');
       try {
         const supabase = getSupabase();
-        const { data: p, error: profileError } = await supabase.from('profiles').select('*').eq('slug', slug.toLowerCase().trim()).maybeSingle();
-        if (profileError) throw new Error('לא ניתן לטעון את העסק. נסו לרענן את העמוד.');
+        const { data: catalog, error: catalogError } = await supabase.rpc('public_booking_catalog', {
+          p_slug: slug.toLowerCase().trim(),
+        });
+        if (catalogError) throw new Error('לא ניתן לטעון את העסק. נסו לרענן את העמוד.');
         if (!active) return;
-        if (!p) { setBusiness(null); return; }
-        const { data: s, error: serviceError } = await supabase.from('services').select('*').eq('profile_id', p.id);
-        if (serviceError) throw new Error('לא ניתן לטעון את השירותים. נסו לרענן את העמוד.');
-        if (active) { setBusiness(p); setServices(s || []); }
+        if (!catalog?.length) { setBusiness(null); setServices([]); return; }
+        const firstRow = catalog[0];
+        setBusiness({ business_name: firstRow.business_name, address: firstRow.address, slug });
+        setServices(catalog.filter(row => row.service_id).map(row => ({
+          id: row.service_id,
+          name: row.service_name,
+          duration_minutes: row.duration_minutes,
+          price: row.price,
+        })));
       } catch (err) {
         if (active) setPageError(err instanceof Error ? err.message : 'אירעה שגיאה בטעינת העסק.');
       } finally {
@@ -52,17 +60,13 @@ export default function BusinessProfile({ params }) {
       setSelectedTime('');
       setSlotError('');
       try {
-        const d = new Date(selectedDate); const hours = business.weekly_hours || {};
-        const conf = hours[d.getUTCDay().toString()] || { is_open: true, start: '09:00', end: '17:00' };
-        if (!conf.is_open) return;
-        const slots = [];
-        for (let h = parseInt(conf.start); h < parseInt(conf.end); h++) {
-          slots.push(`${h.toString().padStart(2, '0')}:00`, `${h.toString().padStart(2, '0')}:30`);
-        }
-        const { data: ex, error } = await getSupabase().from('appointments').select('start_time').eq('profile_id', business.id).gte('start_time', `${selectedDate}T00:00:00Z`).lte('start_time', `${selectedDate}T23:59:59Z`);
+        const { data, error } = await getSupabase().rpc('public_available_slots', {
+          p_slug: business.slug,
+          p_service_id: selectedService.id,
+          p_local_date: selectedDate,
+        });
         if (error) throw error;
-        const taken = (ex || []).map(a => new Date(a.start_time).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }));
-        if (active) setAvailableSlots(slots.filter(t => !taken.includes(t)));
+        if (active) setAvailableSlots((data || []).map(slot => slot.local_label));
       } catch {
         if (active) setSlotError('לא ניתן לבדוק זמינות כרגע. נסו שוב.');
       } finally {
@@ -79,17 +83,31 @@ export default function BusinessProfile({ params }) {
     setBookingLoading(true);
     setBookingError('');
     try {
-      const start = new Date(`${selectedDate}T${selectedTime}:00Z`);
-      const { error } = await getSupabase().from('appointments').insert([{ profile_id: business.id, service_id: selectedService.id, customer_name: customerName.trim(), customer_phone: customerPhone.trim(), start_time: start.toISOString(), end_time: new Date(start.getTime() + selectedService.duration_minutes * 60000).toISOString() }]);
-      if (error) {
-        if (error.code === '23505') {
-          setSelectedTime('');
-          setSlotAttempt(value => value + 1);
-          setBookingError('השעה כבר נתפסה. יש לבחור שעה אחרת.');
-          return;
-        }
-        throw error;
+      const response = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          slug: business.slug,
+          serviceId: selectedService.id,
+          localDate: selectedDate,
+          localStart: selectedTime,
+          customerName: customerName.trim(),
+          phone: customerPhone.trim(),
+        }),
+      });
+      const result = await response.json();
+      if (result.resultCode === 'SLOT_CONFLICT') {
+        setSelectedTime('');
+        setSlotAttempt(value => value + 1);
+        setBookingError('השעה כבר נתפסה. יש לבחור שעה אחרת.');
+        return;
       }
+      if (!response.ok || result.resultCode !== 'BOOKED' || !result.managementToken) {
+        throw new Error(result.error || 'לא ניתן להשלים את ההזמנה. נסו שוב.');
+      }
+      setManagementToken(result.managementToken);
+      setManagementLinkCopied(false);
       setBookingSuccess(true);
       await sendWhatsAppNotification(customerPhone, `התור נקבע ל-${selectedDate} ב-${selectedTime}! 🎉`);
     } catch {
@@ -198,9 +216,33 @@ export default function BusinessProfile({ params }) {
                 <span className="mx-auto grid size-14 place-items-center rounded-full bg-[#edf2e9] text-xl font-semibold text-[#59704c]" aria-hidden="true">✓</span>
                 <h3 className="mt-4 text-xl font-semibold text-[#4c2031]">התור נקבע בהצלחה</h3>
                 <p className="mt-2 text-sm text-[#806d70]">{selectedService?.name} · {selectedDate} · {selectedTime}</p>
+                {managementToken && (
+                  <div className="mt-5 rounded-xl border border-[#eadbd2] bg-[#faf6f2] p-4 text-right">
+                    <p className="text-sm font-semibold text-[#4b2733]">קישור לניהול התור</p>
+                    <p className="mt-1 text-xs leading-5 text-[#806d70]">שמרו את הקישור כדי לצפות בפרטי התור או לבטל לפי מדיניות העסק.</p>
+                    <a href={`/manage/#${managementToken}`} dir="ltr" className="mt-3 block break-all rounded-lg bg-white px-3 py-2 text-left text-xs text-[#704454] underline decoration-[#d8c2b5] underline-offset-4">
+                      {`${window.location.origin}/manage/#${managementToken}`}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(`${window.location.origin}/manage/#${managementToken}`);
+                          setManagementLinkCopied(true);
+                        } catch {
+                          setBookingError('לא ניתן להעתיק את הקישור.');
+                        }
+                      }}
+                      className="mt-3 min-h-10 rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-xs font-medium text-[#603143] transition hover:bg-[#fbf5f0]"
+                    >
+                      {managementLinkCopied ? 'הקישור הועתק ✓' : 'העתקת קישור'}
+                    </button>
+                  </div>
+                )}
+                {bookingError && <p role="alert" className="mt-3 text-xs text-[#843e47]">{bookingError}</p>}
                 <button
                   type="button"
-                  onClick={() => { setBookingSuccess(false); setSelectedService(null); setSelectedDate(''); setSelectedTime(''); setBookingError(''); }}
+                  onClick={() => { setBookingSuccess(false); setManagementToken(''); setSelectedService(null); setSelectedDate(''); setSelectedTime(''); setBookingError(''); }}
                   className="mt-6 min-h-11 w-full rounded-xl bg-[#5a2439] px-5 py-3 text-sm font-semibold text-white shadow-[0_9px_20px_rgba(88,35,56,0.16)] transition hover:bg-[#6b2d44] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 sm:w-auto"
                 >
                   שריון תור חדש

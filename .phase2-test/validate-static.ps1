@@ -29,6 +29,10 @@ try {
     '.phase2-test/phase2b/inherited-service-role-grant.sql',
     '.phase2-test/phase2b/concurrency-setup.sql',
     '.phase2-test/phase2b/concurrency.ps1',
+    'app/api/bookings/route.js',
+    'app/api/booking-management/route.js',
+    'app/manage/page.js',
+    'lib/bookingDatabase.js',
     '.phase2-test/phase2b/dst-assertions.sql',
     'docs/phase-2b/README.md',
     'docs/phase-2b/fixtures/README.md',
@@ -172,9 +176,10 @@ try {
   $phase2bMigration = Join-Path $repoRoot 'docs/phase-2b/proposed-migration.sql'
   if (Test-Path -LiteralPath $phase2bMigration) {
     $migration = Get-Content -LiteralPath $phase2bMigration -Raw
-    if ($migration -notmatch 'CREATE FUNCTION public\.booking_create\(\s*p_slug text,\s*p_service_id uuid,\s*p_local_date date,\s*p_local_start time without time zone' -or
+    if ($migration -notmatch 'CREATE FUNCTION public\.booking_create\(\s*p_slug text,\s*p_service_id uuid,\s*p_local_date date,\s*p_local_start time without time zone,\s*p_customer_name text,\s*p_normalized_phone text,\s*p_cancellation_token_hash text' -or
+      $migration -notmatch 'CREATE FUNCTION public\.owner_create_appointment\(\s*p_service_id uuid,\s*p_local_date date,\s*p_local_start time without time zone,\s*p_customer_name text,\s*p_normalized_phone text,\s*p_cancellation_token_hash text' -or
         $migration -notmatch 'CREATE FUNCTION public\.owner_reschedule_appointment\(\s*p_appointment_id uuid,\s*p_service_id uuid,\s*p_local_date date,\s*p_local_start time without time zone') {
-      $errors.Add('Phase 2B public/owner mutation APIs must preserve Jerusalem local labels for DST validation.')
+      $errors.Add('Phase 2B public/owner mutation APIs must preserve Jerusalem local labels for DST validation and owner creation.')
     }
     if ($migration -notmatch 'CREATE ROLE booking_api\s+LOGIN NOINHERIT' -or
         $migration -notmatch 'GRANT EXECUTE ON FUNCTION public\.booking_create\([^;]+TO booking_api' -or
@@ -186,6 +191,27 @@ try {
         $migration -notmatch 'price_snapshot' -or
         $migration -notmatch 'DROP TRIGGER phase2a_appointment_write_barrier') {
       $errors.Add('Phase 2B customer/price schema or atomic barrier replacement is incomplete.')
+    }
+    if ($migration -notmatch 'GRANT EXECUTE ON FUNCTION public\.owner_create_appointment\([^;]+TO authenticated' -or
+        $migration -notmatch 'REVOKE ALL ON FUNCTION public\.owner_create_appointment\([^;]+FROM PUBLIC, anon, authenticated, booking_api' -or
+        $migration -notmatch 'owner_create_appointment\(uuid,date,time without time zone,text,text,text\)') {
+      $errors.Add('Phase 2B owner booking API is missing its authenticated-only grant/revoke contract.')
+    }
+    if ($migration -notmatch 'cancellation_notice_hours integer NOT NULL DEFAULT 24' -or
+      $migration -notmatch 'appointment_cancellation_tokens' -or
+      $migration -notmatch 'cancelled_by=''customer''' -or
+        $migration -notmatch 'appointments_cancellation_metadata_check' -or
+        $migration -notmatch 'CREATE FUNCTION public\.customer_cancel_appointment\(' -or
+      $migration -notmatch 'CREATE FUNCTION public\.customer_appointment_management\(' -or
+        $migration -notmatch 'CANCELLATION_WINDOW_CLOSED') {
+      $errors.Add('Phase 2B cancellation cutoff, audit fields, token storage, or atomic cancellation API is incomplete.')
+    }
+    if ($migration -notmatch 'GRANT EXECUTE ON FUNCTION public\.booking_create\([^;]+TO booking_api' -or
+      $migration -notmatch 'GRANT EXECUTE ON FUNCTION public\.customer_appointment_management\(text\) TO booking_api' -or
+      $migration -notmatch 'GRANT EXECUTE ON FUNCTION public\.customer_cancel_appointment\(text,text\) TO booking_api' -or
+        $migration -notmatch 'REVOKE ALL ON FUNCTION public\.customer_cancel_appointment\(text,text\)\s+FROM PUBLIC, anon, authenticated, booking_api' -or
+        $migration -notmatch 'cancelled_at=v_now') {
+      $errors.Add('Phase 2B customer cancellation audit fields and server-only RPC grants are incomplete.')
     }
     if ($migration -notmatch 'effective_role_privilege_audit' -or
         $migration -notmatch 'WITH RECURSIVE role_paths' -or
@@ -224,6 +250,31 @@ try {
         $priceAssertions -notmatch "'-Infinity'::numeric" -or
         $priceAssertions -notmatch 'price assertion failed') {
       $errors.Add('Isolated Phase 2B assertions do not cover negative and non-finite prices.')
+    }
+    if ($priceAssertions -notmatch 'owner_create_appointment' -or
+        $priceAssertions -notmatch 'Phase 2B owner booking assertion failed') {
+      $errors.Add('Isolated Phase 2B assertions do not cover authenticated owner appointment creation.')
+    }
+    if ($priceAssertions -notmatch 'customer_cancel_appointment' -or
+        $priceAssertions -notmatch 'CANCELLATION_WINDOW_CLOSED' -or
+      $priceAssertions -notmatch "cancelled_by='customer'" -or
+      $priceAssertions -notmatch 'cancelled_at IS NOT NULL') {
+      $errors.Add('Isolated Phase 2B assertions do not cover customer cancellation cutoff and audit state.')
+    }
+    $bookingRoute = Get-Content -LiteralPath (Join-Path $repoRoot 'app/api/bookings/route.js') -Raw
+    $managementRoute = Get-Content -LiteralPath (Join-Path $repoRoot 'app/api/booking-management/route.js') -Raw
+    $bookingDatabase = Get-Content -LiteralPath (Join-Path $repoRoot 'lib/bookingDatabase.js') -Raw
+    $publicBookingPage = Get-Content -LiteralPath (Join-Path $repoRoot 'app/[slug]/page.js') -Raw
+    if ($bookingDatabase -notmatch 'BOOKING_DATABASE_URL' -or
+        $bookingRoute -notmatch 'booking_create' -or
+        $bookingRoute -notmatch 'libphonenumber-js' -or
+        $bookingRoute -notmatch 'randomBytes\(32\)' -or
+        $managementRoute -notmatch 'customer_cancel_appointment' -or
+      $managementRoute -notmatch 'createHash\(' -or
+      $publicBookingPage -notmatch "fetch\('/api/bookings'" -or
+      $publicBookingPage -notmatch "rpc\('public_available_slots'" -or
+      $publicBookingPage -match "from\('appointments'\)") {
+      $errors.Add('Customer booking/management routes must use the server database role and random token hashing.')
     }
     $cleanup = Get-Content -LiteralPath (Join-Path $repoRoot '.phase2-test/phase2b/cleanup-inherited-service-role-grant.sql') -Raw
     if ($runner -notmatch "-d','phase2b_privilege_drift'.*cleanup-inherited-service-role-grant\.sql" -or

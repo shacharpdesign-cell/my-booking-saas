@@ -27,13 +27,13 @@ $applicationA = "phase2-${gateKey}-A"
 $applicationB = "phase2-${gateKey}-B"
 
 if ($Scenario -eq 'booking-same-slot') {
-  $sqlA = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '14:30','SYNTHETIC RACE A','+972500000091'); COMMIT;"
-  $sqlB = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '14:30','SYNTHETIC RACE B','+972500000092'); COMMIT;"
+  $sqlA = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '14:30','SYNTHETIC RACE A','+972500000091',repeat('a',64)); COMMIT;"
+  $sqlB = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '14:30','SYNTHETIC RACE B','+972500000092',repeat('b',64)); COMMIT;"
 } elseif ($Scenario -eq 'booking-partial-overlap') {
-  $sqlA = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '15:30','SYNTHETIC RACE A','+972500000093'); COMMIT;"
-  $sqlB = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000003'::uuid,DATE '2026-10-08',TIME '15:15','SYNTHETIC RACE B','+972500000094'); COMMIT;"
+  $sqlA = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '15:30','SYNTHETIC RACE A','+972500000093',repeat('c',64)); COMMIT;"
+  $sqlB = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000003'::uuid,DATE '2026-10-08',TIME '15:15','SYNTHETIC RACE B','+972500000094',repeat('d',64)); COMMIT;"
 } else {
-  $sqlA = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '16:30','SYNTHETIC RACE BOOK','+972500000095'); COMMIT;"
+  $sqlA = "BEGIN; SET LOCAL ROLE booking_api; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.booking_create('fixture-business-a','b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '16:30','SYNTHETIC RACE BOOK','+972500000095',repeat('e',64)); COMMIT;"
   $sqlB = "BEGIN; SELECT set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true); SET LOCAL ROLE authenticated; SELECT phase2_test.wait_for_release('$gateKey'); SELECT public.owner_reschedule_appointment('f2b20001-0000-4000-8000-000000000003'::uuid,'b0000000-0000-4000-8000-000000000001'::uuid,DATE '2026-10-08',TIME '16:30'); COMMIT;"
 }
 

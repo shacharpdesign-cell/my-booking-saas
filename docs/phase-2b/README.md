@@ -44,14 +44,27 @@ Proposed operation boundary:
 - `public.public_booking_catalog(text)` returns only business display fields and
   active service cards; `public.public_available_slots(text,uuid,date)` returns
   `(start_at, local_label)` only. Both are callable by `anon`/`authenticated`.
-- `public.booking_create(text,uuid,date,time without time zone,text,text)`
+- `public.booking_create(text,uuid,date,time without time zone,text,text,text)`
   accepts slug, service, Jerusalem-local date/time label, booking name, and
-  canonical phone. Passing civil date/time preserves gap/fold information for
-  PostgreSQL to validate before resolving an instant. It returns a stable text
-  result code, never an appointment/customer ID. Only `booking_api` may execute it.
+  canonical phone plus a server-generated cancellation-token hash. Passing civil
+  date/time preserves gap/fold information for PostgreSQL to validate before
+  resolving an instant. It returns a stable text result code, never an
+  appointment/customer ID. Only `booking_api` may execute it.
+- `public.owner_create_appointment(uuid,date,time without time zone,text,text,text)`
+  accepts service, Jerusalem-local date/time label, booking name, and canonical
+  phone plus a cancellation-token hash for the authenticated owner. It derives
+  the business from `auth.uid()` and uses the same private validation,
+  customer-resolution, and insertion path; it accepts neither a profile ID nor
+  a customer ID.
 - `public.owner_transition_appointment(uuid,text)` and
   `public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)`
   are authenticated owner operations; identity comes from `auth.uid()`.
+- `public.customer_appointment_management(text)` and
+  `public.customer_cancel_appointment(text,text)` are executable only by the
+  server-side `booking_api` role. Management links use a random 256-bit bearer
+  token in the URL fragment; only its SHA-256 hash is stored. The Route Handler
+  accepts the raw token in a POST body and returns no appointment ID or customer
+  phone.
 - `phase2_private.create_appointment(...)` is the shared insertion primitive for
   normal booking and future trusted Smart Fill claims. Private validation and
   customer-resolution helpers are not PostgREST-exposed and have no app-role
@@ -71,8 +84,10 @@ role-specific RLS policies. It is not inheritable by app roles. Custom LOGIN
 role connectivity, TLS/pooler support and credential provisioning must be proven
 in local Supabase/staging before cutover. If the hosted project cannot provide
 this trust boundary, stop and redesign; do not fall back to anonymous execution
-or browser service-role credentials. Owner operations use the authenticated JWT
-and check `auth.uid()` in the database.
+or browser service-role credentials. Configure the server-only
+`BOOKING_DATABASE_URL` with the restricted `booking_api` connection. Never use
+that variable with a Supabase service-role key. Owner operations use the
+authenticated JWT and check `auth.uid()` in the database.
 
 The database validates the canonical Israeli-mobile E.164 envelope as defense in
 depth; the trusted server parser enforces actual mobile type/validity using the
@@ -80,6 +95,15 @@ pinned libphonenumber metadata. It never
 returns customer existence, ID, stored name, or history. Rate limiting and
 notification delivery are separate server concerns; no outbound contact is part
 of this phase.
+
+Customer cancellation is allowed while `appointments.start_time` is at least
+`profiles.cancellation_notice_hours` ahead of database time. New profiles default
+to 24 hours; owners may configure 0 through 720 hours. Equality at the cutoff is
+allowed. Cancellation updates the existing appointment to `cancelled` and records
+`cancelled_at`, `cancelled_by='customer'`, and an optional reason up to 500
+characters; it does not delete history. Tokens are single-use because a cancelled
+appointment cannot be cancelled again. Booking-management messages are not sent
+automatically; the customer receives a copyable link after booking.
 
 The atomic `INSERT ... ON CONFLICT DO NOTHING` customer resolution is retained;
 it does not return a different code or payload when the contact already exists.

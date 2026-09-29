@@ -95,7 +95,7 @@ BEGIN
   END IF;
   IF to_regnamespace('phase2_private') IS NOT NULL
      OR to_regclass('public.customers') IS NOT NULL
-    OR to_regprocedure('public.booking_create(text,uuid,date,time without time zone,text,text)') IS NOT NULL
+    OR to_regprocedure('public.booking_create(text,uuid,date,time without time zone,text,text,text)') IS NOT NULL
      OR to_regprocedure('public.public_available_slots(text,uuid,date)') IS NOT NULL THEN
     RAISE EXCEPTION 'Phase 2B blocked: Phase 2B objects already exist; reconcile drift';
   END IF;
@@ -157,8 +157,9 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM information_schema.columns
              WHERE table_schema='public'
-               AND table_name='appointments'
-               AND column_name IN ('customer_id','price_snapshot')) THEN
+               AND ((table_name='appointments'
+                     AND column_name IN ('customer_id','price_snapshot','cancelled_at','cancelled_by','cancellation_reason'))
+                 OR (table_name='profiles' AND column_name='cancellation_notice_hours'))) THEN
     RAISE EXCEPTION 'Phase 2B blocked: expected schema already contains Phase 2B columns';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_policies
@@ -176,6 +177,12 @@ CREATE ROLE booking_executor
   NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE booking_api
   LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+
+ALTER TABLE public.profiles
+  ADD COLUMN cancellation_notice_hours integer NOT NULL DEFAULT 24,
+  ADD CONSTRAINT profiles_cancellation_notice_hours_check
+    CHECK (cancellation_notice_hours BETWEEN 0 AND 720);
+GRANT UPDATE (cancellation_notice_hours) ON public.profiles TO authenticated;
 
 CREATE SCHEMA phase2_private AUTHORIZATION postgres;
 REVOKE ALL ON SCHEMA phase2_private FROM PUBLIC, anon, authenticated, booking_api;
@@ -287,11 +294,22 @@ CREATE TABLE public.customers (
     UNIQUE (profile_id, id)
 );
 
+CREATE TABLE phase2_private.appointment_cancellation_tokens (
+  appointment_id uuid PRIMARY KEY REFERENCES public.appointments(id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
+);
+REVOKE ALL ON TABLE phase2_private.appointment_cancellation_tokens
+  FROM PUBLIC, anon, authenticated, authenticator, booking_api, service_role;
+
 -- Historical customer identity and price provenance are unknown. Do not backfill
 -- either from current contact/service data. New booking functions fill both.
 ALTER TABLE public.appointments
   ADD COLUMN customer_id uuid,
   ADD COLUMN price_snapshot numeric,
+  ADD COLUMN cancelled_at timestamptz,
+  ADD COLUMN cancelled_by text,
+  ADD COLUMN cancellation_reason text,
   ADD CONSTRAINT appointments_profile_customer_fkey
     FOREIGN KEY (profile_id, customer_id)
     REFERENCES public.customers(profile_id, id)
@@ -301,7 +319,17 @@ ALTER TABLE public.appointments
       (price_snapshot >= 0
        AND price_snapshot <> 'NaN'::numeric
        AND price_snapshot <> 'Infinity'::numeric
-       AND price_snapshot <> '-Infinity'::numeric));
+       AND price_snapshot <> '-Infinity'::numeric)),
+  ADD CONSTRAINT appointments_cancellation_actor_check
+    CHECK (cancelled_by IS NULL OR cancelled_by IN ('customer','owner')),
+  ADD CONSTRAINT appointments_cancellation_reason_length_check
+    CHECK (cancellation_reason IS NULL OR pg_catalog.length(cancellation_reason) <= 500),
+  ADD CONSTRAINT appointments_cancellation_metadata_check
+    CHECK ((cancelled_at IS NULL AND cancelled_by IS NULL)
+        OR (status='cancelled' AND cancelled_at IS NOT NULL AND cancelled_by IS NOT NULL)),
+  ADD CONSTRAINT appointments_cancellation_reason_scope_check
+    CHECK (cancellation_reason IS NULL OR
+      (status='cancelled' AND cancelled_at IS NOT NULL AND cancelled_by IS NOT NULL));
 
 ALTER TABLE public.services
   ADD CONSTRAINT services_price_finite_nonnegative CHECK (
@@ -358,7 +386,9 @@ GRANT INSERT (id, profile_id, service_id, customer_id, customer_name, customer_p
   ON public.appointments TO booking_executor;
 GRANT UPDATE (service_id, start_time, end_time, duration_minutes_snapshot, price_snapshot)
   ON public.appointments TO booking_executor;
-GRANT UPDATE (status) ON public.appointments TO booking_executor;
+GRANT UPDATE (status, cancelled_at, cancelled_by, cancellation_reason)
+  ON public.appointments TO booking_executor;
+GRANT SELECT, INSERT ON TABLE phase2_private.appointment_cancellation_tokens TO booking_executor;
 
 -- Do not leave the broad Supabase service role as a direct appointment-table
 -- back door after removing the Phase 2A trigger. Trusted booking uses booking_api
@@ -646,7 +676,8 @@ CREATE FUNCTION phase2_private.create_appointment(
   p_local_start time without time zone,
   p_customer_name text,
   p_normalized_phone text,
-  p_customer_id uuid DEFAULT NULL
+  p_customer_id uuid DEFAULT NULL,
+  p_cancellation_token_hash text DEFAULT NULL
 )
 RETURNS text
 LANGUAGE plpgsql
@@ -659,6 +690,7 @@ DECLARE
   v_local_label timestamp without time zone;
   v_resolution_count bigint;
   v_resolved_start timestamptz;
+  v_appointment_id uuid;
 BEGIN
   BEGIN
     IF p_customer_name IS NULL OR pg_catalog.length(pg_catalog.btrim(p_customer_name)) = 0 THEN
@@ -668,6 +700,10 @@ BEGIN
     -- by the trusted pinned libphonenumber server boundary before this function.
     IF p_normalized_phone IS NULL OR p_normalized_phone !~ '^\+9725[0-9]{8}$' THEN
       RETURN 'INVALID_PHONE';
+    END IF;
+    IF p_cancellation_token_hash IS NULL
+       OR p_cancellation_token_hash !~ '^[0-9a-f]{64}$' THEN
+      RETURN 'INVALID_CUSTOMER';
     END IF;
     IF p_local_date IS NULL OR NOT isfinite(p_local_date) THEN
       RETURN 'INVALID_LOCAL_DATE';
@@ -730,7 +766,11 @@ BEGIN
       pg_catalog.btrim(p_customer_name), p_normalized_phone,
       v_resolved_start, v_check.validated_end_at, 'scheduled',
       v_check.validated_duration, v_check.validated_price
-    );
+    ) RETURNING id INTO v_appointment_id;
+
+    INSERT INTO phase2_private.appointment_cancellation_tokens
+      (appointment_id, token_hash)
+    VALUES (v_appointment_id, p_cancellation_token_hash);
 
     RETURN 'BOOKED';
   EXCEPTION
@@ -858,7 +898,8 @@ CREATE FUNCTION public.booking_create(
   p_local_date date,
   p_local_start time without time zone,
   p_customer_name text,
-  p_normalized_phone text
+  p_normalized_phone text,
+  p_cancellation_token_hash text
 )
 RETURNS text
 LANGUAGE plpgsql
@@ -881,7 +922,38 @@ BEGIN
 
   RETURN phase2_private.create_appointment(
     v_profile_id, p_service_id, p_local_date, p_local_start, p_customer_name,
-    p_normalized_phone, NULL
+    p_normalized_phone, NULL, p_cancellation_token_hash
+  );
+EXCEPTION WHEN OTHERS THEN
+  RETURN 'INTERNAL_ERROR';
+END;
+$function$;
+
+-- Authenticated owners can book only inside their own business. Customer
+-- resolution and all slot/snapshot checks stay in the shared private primitive.
+CREATE FUNCTION public.owner_create_appointment(
+  p_service_id uuid,
+  p_local_date date,
+  p_local_start time without time zone,
+  p_customer_name text,
+  p_normalized_phone text,
+  p_cancellation_token_hash text
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_profile_id uuid := auth.uid();
+BEGIN
+  IF v_profile_id IS NULL THEN
+    RETURN 'UNAUTHORIZED';
+  END IF;
+
+  RETURN phase2_private.create_appointment(
+    v_profile_id, p_service_id, p_local_date, p_local_start,
+    p_customer_name, p_normalized_phone, NULL, p_cancellation_token_hash
   );
 EXCEPTION WHEN OTHERS THEN
   RETURN 'INTERNAL_ERROR';
@@ -934,7 +1006,10 @@ BEGIN
     END IF;
 
     UPDATE public.appointments AS a
-    SET status = p_to_status
+    SET status = p_to_status,
+      cancelled_at = CASE WHEN p_to_status='cancelled' THEN pg_catalog.clock_timestamp() ELSE NULL END,
+      cancelled_by = CASE WHEN p_to_status='cancelled' THEN 'owner' ELSE NULL END,
+      cancellation_reason = NULL
     WHERE a.id = p_appointment_id AND a.profile_id = v_uid AND a.status = 'scheduled';
     IF NOT FOUND THEN
       RETURN 'INVALID_STATUS_TRANSITION';
@@ -1057,6 +1132,99 @@ BEGIN
 END;
 $function$;
 
+CREATE FUNCTION public.customer_appointment_management(p_token_hash text)
+RETURNS TABLE(
+  business_name text,
+  service_name text,
+  start_time timestamptz,
+  end_time timestamptz,
+  status text,
+  cancellation_notice_hours integer,
+  cancellation_deadline timestamptz,
+  can_cancel boolean
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT p.business_name, s.name, a.start_time, a.end_time, a.status,
+         p.cancellation_notice_hours,
+         a.start_time - pg_catalog.make_interval(hours => p.cancellation_notice_hours),
+         a.status='scheduled'
+           AND pg_catalog.clock_timestamp() <=
+             a.start_time - pg_catalog.make_interval(hours => p.cancellation_notice_hours)
+  FROM phase2_private.appointment_cancellation_tokens AS token
+  JOIN public.appointments AS a ON a.id=token.appointment_id
+  JOIN public.profiles AS p ON p.id=a.profile_id
+  JOIN public.services AS s ON s.id=a.service_id AND s.profile_id=a.profile_id
+  WHERE token.token_hash=p_token_hash
+    AND p_token_hash ~ '^[0-9a-f]{64}$'
+$function$;
+
+CREATE FUNCTION public.customer_cancel_appointment(
+  p_token_hash text,
+  p_reason text DEFAULT NULL
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_profile_id uuid;
+  v_appointment_id uuid;
+  v_start_time timestamptz;
+  v_status text;
+  v_notice_hours integer;
+  v_now timestamptz;
+BEGIN
+  IF p_token_hash IS NULL OR p_token_hash !~ '^[0-9a-f]{64}$'
+     OR pg_catalog.length(pg_catalog.btrim(COALESCE(p_reason,''))) > 500 THEN
+    RETURN 'CANCELLATION_UNAVAILABLE';
+  END IF;
+
+  SELECT a.profile_id INTO v_profile_id
+  FROM phase2_private.appointment_cancellation_tokens AS token
+  JOIN public.appointments AS a ON a.id=token.appointment_id
+  WHERE token.token_hash=p_token_hash;
+  IF NOT FOUND OR NOT phase2_private.lock_profile_by_id(v_profile_id) THEN
+    RETURN 'CANCELLATION_UNAVAILABLE';
+  END IF;
+
+  SELECT a.id, a.start_time, a.status, p.cancellation_notice_hours
+  INTO v_appointment_id, v_start_time, v_status, v_notice_hours
+  FROM phase2_private.appointment_cancellation_tokens AS token
+  JOIN public.appointments AS a ON a.id=token.appointment_id
+  JOIN public.profiles AS p ON p.id=a.profile_id
+  WHERE token.token_hash=p_token_hash
+    AND a.profile_id=v_profile_id
+  FOR UPDATE OF a;
+  IF NOT FOUND OR v_status <> 'scheduled' THEN
+    RETURN 'CANCELLATION_UNAVAILABLE';
+  END IF;
+
+  v_now := pg_catalog.clock_timestamp();
+  IF v_start_time < v_now + pg_catalog.make_interval(hours => v_notice_hours) THEN
+    RETURN 'CANCELLATION_WINDOW_CLOSED';
+  END IF;
+
+  UPDATE public.appointments AS a
+  SET status='cancelled',
+      cancelled_at=v_now,
+      cancelled_by='customer',
+      cancellation_reason=NULLIF(pg_catalog.btrim(p_reason), '')
+  WHERE a.id=v_appointment_id
+    AND a.profile_id=v_profile_id
+    AND a.status='scheduled';
+  IF NOT FOUND THEN
+    RETURN 'CANCELLATION_UNAVAILABLE';
+  END IF;
+  RETURN 'CANCELLED';
+EXCEPTION WHEN OTHERS THEN
+  RETURN 'INTERNAL_ERROR';
+END;
+$function$;
+
 -- Transfer all SECURITY DEFINER ownership to the dedicated non-login executor.
 ALTER FUNCTION phase2_private.resolve_jerusalem_label(timestamp without time zone)
   OWNER TO booking_executor;
@@ -1064,11 +1232,15 @@ ALTER FUNCTION phase2_private.resolve_opening_window(uuid,date)
   OWNER TO booking_executor;
 ALTER FUNCTION phase2_private.validate_slot(uuid,uuid,timestamptz,uuid)
   OWNER TO booking_executor;
-ALTER FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid)
+ALTER FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid,text)
   OWNER TO booking_executor;
 ALTER FUNCTION public.public_booking_catalog(text) OWNER TO booking_executor;
 ALTER FUNCTION public.public_available_slots(text,uuid,date) OWNER TO booking_executor;
-ALTER FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text) OWNER TO booking_executor;
+ALTER FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text,text) OWNER TO booking_executor;
+ALTER FUNCTION public.owner_create_appointment(uuid,date,time without time zone,text,text,text)
+  OWNER TO booking_executor;
+ALTER FUNCTION public.customer_appointment_management(text) OWNER TO booking_executor;
+ALTER FUNCTION public.customer_cancel_appointment(text,text) OWNER TO booking_executor;
 ALTER FUNCTION public.owner_transition_appointment(uuid,text) OWNER TO booking_executor;
 ALTER FUNCTION public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)
   OWNER TO booking_executor;
@@ -1081,7 +1253,7 @@ REVOKE ALL ON FUNCTION phase2_private.resolve_opening_window(uuid,date)
   FROM PUBLIC, anon, authenticated, booking_api;
 REVOKE ALL ON FUNCTION phase2_private.validate_slot(uuid,uuid,timestamptz,uuid)
   FROM PUBLIC, anon, authenticated, booking_api;
-REVOKE ALL ON FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid)
+REVOKE ALL ON FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid,text)
   FROM PUBLIC, anon, authenticated, booking_api;
 REVOKE ALL ON FUNCTION phase2_private.lock_profile_by_id(uuid)
   FROM PUBLIC, anon, authenticated, booking_api;
@@ -1095,7 +1267,13 @@ REVOKE ALL ON FUNCTION public.public_booking_catalog(text)
   FROM PUBLIC, anon, authenticated, booking_api;
 REVOKE ALL ON FUNCTION public.public_available_slots(text,uuid,date)
   FROM PUBLIC, anon, authenticated, booking_api;
-REVOKE ALL ON FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text)
+REVOKE ALL ON FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text,text)
+  FROM PUBLIC, anon, authenticated, booking_api;
+REVOKE ALL ON FUNCTION public.owner_create_appointment(uuid,date,time without time zone,text,text,text)
+  FROM PUBLIC, anon, authenticated, booking_api;
+REVOKE ALL ON FUNCTION public.customer_appointment_management(text)
+  FROM PUBLIC, anon, authenticated, booking_api;
+REVOKE ALL ON FUNCTION public.customer_cancel_appointment(text,text)
   FROM PUBLIC, anon, authenticated, booking_api;
 REVOKE ALL ON FUNCTION public.owner_transition_appointment(uuid,text)
   FROM PUBLIC, anon, authenticated, booking_api;
@@ -1108,7 +1286,7 @@ GRANT EXECUTE ON FUNCTION phase2_private.resolve_opening_window(uuid,date)
   TO booking_executor;
 GRANT EXECUTE ON FUNCTION phase2_private.validate_slot(uuid,uuid,timestamptz,uuid)
   TO booking_executor;
-GRANT EXECUTE ON FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid)
+GRANT EXECUTE ON FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid,text)
   TO booking_executor;
 GRANT EXECUTE ON FUNCTION phase2_private.lock_profile_by_id(uuid) TO booking_executor;
 GRANT EXECUTE ON FUNCTION phase2_private.lock_profile_by_slug(text) TO booking_executor;
@@ -1116,7 +1294,11 @@ GRANT EXECUTE ON FUNCTION phase2_private.lock_service_rows(uuid,uuid[]) TO booki
 GRANT EXECUTE ON FUNCTION phase2_private.lock_customer(uuid,text,uuid) TO booking_executor;
 GRANT EXECUTE ON FUNCTION public.public_booking_catalog(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.public_available_slots(text,uuid,date) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text) TO booking_api;
+GRANT EXECUTE ON FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text,text) TO booking_api;
+GRANT EXECUTE ON FUNCTION public.owner_create_appointment(uuid,date,time without time zone,text,text,text)
+  TO authenticated;
+GRANT EXECUTE ON FUNCTION public.customer_appointment_management(text) TO booking_api;
+GRANT EXECUTE ON FUNCTION public.customer_cancel_appointment(text,text) TO booking_api;
 GRANT EXECUTE ON FUNCTION public.owner_transition_appointment(uuid,text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)
   TO authenticated;
@@ -1157,7 +1339,9 @@ BEGIN
        OR has_table_privilege(v_role, 'public.customers',
          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
        OR has_any_column_privilege(v_role, 'public.customers',
-         'SELECT,INSERT,UPDATE,REFERENCES') THEN
+         'SELECT,INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(v_role, 'phase2_private.appointment_cancellation_tokens',
+         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') THEN
       RAISE EXCEPTION 'Phase 2B blocked: unexpected effective appointment/customer table or column privilege for role %; review grants and memberships, then rerun', v_role;
     END IF;
   END LOOP;
@@ -1211,7 +1395,9 @@ BEGIN
       OR has_table_privilege(granted_role.rolname, 'public.customers',
            'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
       OR has_any_column_privilege(granted_role.rolname, 'public.customers',
-           'SELECT,INSERT,UPDATE,REFERENCES')
+         'SELECT,INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(granted_role.rolname, 'phase2_private.appointment_cancellation_tokens',
+         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
     )
   LIMIT 1;
   IF FOUND THEN
@@ -1257,6 +1443,12 @@ BEGIN
      OR has_any_column_privilege('service_role','public.customers','SELECT,INSERT,UPDATE,REFERENCES') THEN
     RAISE EXCEPTION 'Phase 2B final check failed: service_role retains direct appointment/customer access';
   END IF;
+  IF has_table_privilege('anon','phase2_private.appointment_cancellation_tokens','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('authenticated','phase2_private.appointment_cancellation_tokens','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('booking_api','phase2_private.appointment_cancellation_tokens','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('service_role','phase2_private.appointment_cancellation_tokens','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') THEN
+    RAISE EXCEPTION 'Phase 2B final check failed: a gateway/client role can access cancellation token storage';
+  END IF;
   IF pg_catalog.pg_has_role('anon','booking_executor','MEMBER')
      OR pg_catalog.pg_has_role('authenticated','booking_executor','MEMBER')
      OR pg_catalog.pg_has_role('booking_api','booking_executor','MEMBER')
@@ -1271,9 +1463,9 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Phase 2B final check failed: an unexpected role is a member of booking_executor or booking_api';
   END IF;
-    IF has_function_privilege('anon','public.booking_create(text,uuid,date,time without time zone,text,text)','EXECUTE')
-      OR has_function_privilege('authenticated','public.booking_create(text,uuid,date,time without time zone,text,text)','EXECUTE')
-      OR NOT has_function_privilege('booking_api','public.booking_create(text,uuid,date,time without time zone,text,text)','EXECUTE') THEN
+    IF has_function_privilege('anon','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE')
+      OR has_function_privilege('authenticated','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE')
+      OR NOT has_function_privilege('booking_api','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE') THEN
     RAISE EXCEPTION 'Phase 2B final check failed: booking_create grants are not narrowly scoped';
   END IF;
   IF NOT has_function_privilege('anon','public.public_booking_catalog(text)','EXECUTE')
@@ -1285,12 +1477,23 @@ BEGIN
     RAISE EXCEPTION 'Phase 2B final check failed: safe-read RPC grants are not narrowly scoped';
   END IF;
   IF NOT has_function_privilege('authenticated','public.owner_transition_appointment(uuid,text)','EXECUTE')
+    OR NOT has_function_privilege('authenticated','public.owner_create_appointment(uuid,date,time without time zone,text,text,text)','EXECUTE')
     OR NOT has_function_privilege('authenticated','public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)','EXECUTE')
+     OR has_function_privilege('anon','public.owner_create_appointment(uuid,date,time without time zone,text,text,text)','EXECUTE')
      OR has_function_privilege('anon','public.owner_transition_appointment(uuid,text)','EXECUTE')
     OR has_function_privilege('anon','public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)','EXECUTE')
+     OR has_function_privilege('booking_api','public.owner_create_appointment(uuid,date,time without time zone,text,text,text)','EXECUTE')
      OR has_function_privilege('booking_api','public.owner_transition_appointment(uuid,text)','EXECUTE')
     OR has_function_privilege('booking_api','public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)','EXECUTE') THEN
-    RAISE EXCEPTION 'Phase 2B final check failed: owner mutation grants are not narrowly scoped';
+    RAISE EXCEPTION 'Phase 2B final check failed: owner mutation/booking grants are not narrowly scoped';
+  END IF;
+  IF has_function_privilege('anon','public.customer_appointment_management(text)','EXECUTE')
+     OR has_function_privilege('anon','public.customer_cancel_appointment(text,text)','EXECUTE')
+     OR has_function_privilege('authenticated','public.customer_appointment_management(text)','EXECUTE')
+     OR has_function_privilege('authenticated','public.customer_cancel_appointment(text,text)','EXECUTE')
+     OR NOT has_function_privilege('booking_api','public.customer_appointment_management(text)','EXECUTE')
+     OR NOT has_function_privilege('booking_api','public.customer_cancel_appointment(text,text)','EXECUTE') THEN
+    RAISE EXCEPTION 'Phase 2B final check failed: customer management RPC grants are not server-only';
   END IF;
   IF has_function_privilege('anon','phase2_private.resolve_jerusalem_label(timestamp without time zone)','EXECUTE')
      OR has_function_privilege('authenticated','phase2_private.resolve_jerusalem_label(timestamp without time zone)','EXECUTE')
@@ -1302,7 +1505,8 @@ BEGIN
     JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
     WHERE ((n.nspname='public' AND p.proname IN
               ('public_booking_catalog','public_available_slots','booking_create',
-               'owner_transition_appointment','owner_reschedule_appointment'))
+                'owner_create_appointment','owner_transition_appointment','owner_reschedule_appointment',
+                'customer_appointment_management','customer_cancel_appointment'))
         OR (n.nspname='phase2_private' AND p.proname IN
               ('resolve_jerusalem_label','resolve_opening_window','validate_slot',
                'create_appointment')))

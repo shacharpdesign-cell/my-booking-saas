@@ -229,18 +229,200 @@ ROLLBACK;
 -- resolver or create primitive directly; only the trusted server role can.
 DO $function_grants$
 BEGIN
-    IF has_function_privilege('anon','public.booking_create(text,uuid,date,time without time zone,text,text)','EXECUTE')
-      OR has_function_privilege('authenticated','public.booking_create(text,uuid,date,time without time zone,text,text)','EXECUTE') THEN
+    IF has_function_privilege('anon','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE')
+      OR has_function_privilege('authenticated','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE') THEN
     RAISE EXCEPTION 'Phase 2B security assertion failed: direct booking primitive is client-callable';
   END IF;
-  IF NOT has_function_privilege('booking_api','public.booking_create(text,uuid,date,time without time zone,text,text)','EXECUTE') THEN
+  IF NOT has_function_privilege('booking_api','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE') THEN
     RAISE EXCEPTION 'Phase 2B security assertion failed: trusted booking role cannot execute booking primitive';
+  END IF;
+  IF has_function_privilege('anon','public.customer_appointment_management(text)','EXECUTE')
+     OR has_function_privilege('authenticated','public.customer_appointment_management(text)','EXECUTE')
+     OR NOT has_function_privilege('booking_api','public.customer_appointment_management(text)','EXECUTE')
+     OR has_function_privilege('anon','public.customer_cancel_appointment(text,text)','EXECUTE')
+     OR has_function_privilege('authenticated','public.customer_cancel_appointment(text,text)','EXECUTE')
+     OR NOT has_function_privilege('booking_api','public.customer_cancel_appointment(text,text)','EXECUTE') THEN
+    RAISE EXCEPTION 'Phase 2B security assertion failed: customer cancellation RPCs are not server-only';
   END IF;
   IF to_regprocedure('public.customer_lookup(text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'Phase 2B security assertion failed: a standalone customer lookup API exists';
   END IF;
 END;
 $function_grants$;
+
+-- Authenticated owners can create for their own business through the shared
+-- authoritative insertion primitive; roll back the synthetic probe afterward.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+DO $owner_create_assertion$
+DECLARE
+  day_offset integer;
+  local_date date;
+  available_slot record;
+  result_code text;
+BEGIN
+  FOR day_offset IN 1..14 LOOP
+    local_date := current_date + day_offset;
+    SELECT slot.start_at, slot.local_label
+    INTO available_slot
+    FROM public.public_available_slots(
+      'fixture-business-a',
+      'b0000000-0000-4000-8000-000000000001'::uuid,
+      local_date
+    ) AS slot
+    ORDER BY slot.start_at
+    LIMIT 1;
+    IF available_slot.start_at IS NOT NULL THEN EXIT; END IF;
+  END LOOP;
+  IF available_slot.start_at IS NULL THEN
+    RAISE EXCEPTION 'Phase 2B owner booking assertion failed: no available fixture slot';
+  END IF;
+
+  result_code := public.owner_create_appointment(
+    'b0000000-0000-4000-8000-000000000001'::uuid,
+    local_date,
+    available_slot.local_label::time,
+    'SYNTHETIC OWNER BOOKING',
+    '+972500000001',
+    repeat('a',64)
+  );
+  IF result_code <> 'BOOKED' THEN
+    RAISE EXCEPTION 'Phase 2B owner booking assertion failed: expected BOOKED, got %', result_code;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.appointments
+    WHERE profile_id='a0000000-0000-4000-8000-000000000001'
+      AND service_id='b0000000-0000-4000-8000-000000000001'
+      AND customer_id='c0000000-0000-4000-8000-000000000001'
+      AND customer_name='SYNTHETIC OWNER BOOKING'
+      AND customer_phone='+972500000001'
+      AND price_snapshot=120
+      AND duration_minutes_snapshot=30
+      AND status='scheduled'
+      AND start_time=available_slot.start_at
+  ) THEN
+    RAISE EXCEPTION 'Phase 2B owner booking assertion failed: customer/service snapshots are incorrect';
+  END IF;
+END;
+$owner_create_assertion$;
+RESET ROLE;
+DO $owner_token_hash_assertion$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM phase2_private.appointment_cancellation_tokens AS token
+    JOIN public.appointments AS appointment ON appointment.id=token.appointment_id
+    WHERE token.token_hash=repeat('a',64)
+      AND appointment.customer_name='SYNTHETIC OWNER BOOKING'
+  ) THEN
+    RAISE EXCEPTION 'Phase 2B owner booking assertion failed: cancellation token hash was not stored';
+  END IF;
+END;
+$owner_token_hash_assertion$;
+ROLLBACK;
+
+-- Customer cancellation is a token capability. Verify the configurable cutoff,
+-- retained appointment/audit fields, and immediate capacity release.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+DO $cancellation_fixture$
+DECLARE
+  day_offset integer;
+  local_date date;
+  available_slot record;
+  result_code text;
+BEGIN
+  UPDATE public.profiles SET cancellation_notice_hours=720
+  WHERE id='a0000000-0000-4000-8000-000000000001';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: owner could not update the cutoff setting';
+  END IF;
+
+  FOR day_offset IN 1..14 LOOP
+    local_date := current_date + day_offset;
+    SELECT slot.start_at, slot.local_label
+    INTO available_slot
+    FROM public.public_available_slots(
+      'fixture-business-a',
+      'b0000000-0000-4000-8000-000000000001'::uuid,
+      local_date
+    ) AS slot
+    ORDER BY slot.start_at
+    LIMIT 1;
+    IF available_slot.start_at IS NOT NULL THEN EXIT; END IF;
+  END LOOP;
+  IF available_slot.start_at IS NULL THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: no available fixture slot';
+  END IF;
+
+  result_code := public.owner_create_appointment(
+    'b0000000-0000-4000-8000-000000000001'::uuid,
+    local_date,
+    available_slot.local_label::time,
+    'SYNTHETIC CANCELLATION CUSTOMER',
+    '+972500000001',
+    repeat('d',64)
+  );
+  IF result_code <> 'BOOKED' THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: tokenized owner booking returned %', result_code;
+  END IF;
+END;
+$cancellation_fixture$;
+RESET ROLE;
+
+DO $customer_cancellation_assertion$
+DECLARE
+  cancellation_result text;
+  management_row record;
+BEGIN
+  SELECT * INTO management_row
+  FROM public.customer_appointment_management(repeat('d',64));
+  IF management_row.status IS DISTINCT FROM 'scheduled'
+     OR management_row.can_cancel
+     OR management_row.cancellation_notice_hours <> 720 THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: token summary/cutoff is incorrect';
+  END IF;
+
+  cancellation_result := public.customer_cancel_appointment(repeat('d',64), 'SYNTHETIC CUSTOMER REASON');
+  IF cancellation_result <> 'CANCELLATION_WINDOW_CLOSED' THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: expected cutoff rejection, got %', cancellation_result;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.appointments
+                 WHERE customer_name='SYNTHETIC CANCELLATION CUSTOMER' AND status='scheduled'
+                   AND cancelled_at IS NULL AND cancelled_by IS NULL) THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: cutoff rejection changed the appointment';
+  END IF;
+
+  UPDATE public.profiles SET cancellation_notice_hours=0
+  WHERE id='a0000000-0000-4000-8000-000000000001';
+  cancellation_result := public.customer_cancel_appointment(repeat('d',64), 'SYNTHETIC CUSTOMER REASON');
+  IF cancellation_result <> 'CANCELLED' THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: expected cancellation, got %', cancellation_result;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.appointments
+                 WHERE customer_name='SYNTHETIC CANCELLATION CUSTOMER'
+                   AND status='cancelled' AND cancelled_by='customer'
+                   AND cancelled_at IS NOT NULL
+                   AND cancellation_reason='SYNTHETIC CUSTOMER REASON') THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: cancellation audit fields are missing';
+  END IF;
+  IF public.customer_cancel_appointment(repeat('d',64), NULL) <> 'CANCELLATION_UNAVAILABLE' THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: cancelled token remained reusable';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.public_available_slots(
+      'fixture-business-a',
+      'b0000000-0000-4000-8000-000000000001'::uuid,
+      (management_row.start_time AT TIME ZONE 'Asia/Jerusalem')::date
+    ) AS slot
+    WHERE slot.start_at=management_row.start_time
+  ) THEN
+    RAISE EXCEPTION 'Phase 2B cancellation assertion failed: cancellation did not release its slot';
+  END IF;
+END;
+$customer_cancellation_assertion$;
+ROLLBACK;
 
 -- Repeated same-business contact resolution through the trusted booking
 -- primitive. The existing customer name must not be overwritten, while each
@@ -283,7 +465,8 @@ BEGIN
     (first_start AT TIME ZONE 'Asia/Jerusalem')::date,
     (first_start AT TIME ZONE 'Asia/Jerusalem')::time,
     'SYNTHETIC BOOKING SNAPSHOT ONE',
-    '+972500000001'
+    '+972500000001',
+    repeat('b',64)
   );
   PERFORM public.booking_create(
     'fixture-business-a',
@@ -291,7 +474,8 @@ BEGIN
     (second_start AT TIME ZONE 'Asia/Jerusalem')::date,
     (second_start AT TIME ZONE 'Asia/Jerusalem')::time,
     'SYNTHETIC BOOKING SNAPSHOT TWO',
-    '+972500000001'
+    '+972500000001',
+    repeat('c',64)
   );
 
   SELECT count(*) INTO customer_rows FROM public.customers
