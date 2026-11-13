@@ -1,9 +1,12 @@
 'use client';
+import BookingConsent from '../ui/BookingConsent';
 import Image from 'next/image';
 import { useEffect, useState, use } from 'react';
 import { getSupabase } from '../../lib/supabase';
 import { sendWhatsAppNotification } from '../../lib/notification';
 import davidHemoLogo from '../../logos/David Hemo.png';
+import TrainerModule from '../ui/TrainerModule';
+import { getBusinessModule } from '../../lib/businessModules.mjs';
 
 export default function BusinessProfile({ params }) {
   const resolvedParams = use(params); const slug = resolvedParams?.slug;
@@ -27,15 +30,20 @@ export default function BusinessProfile({ params }) {
       setPageError('');
       try {
         const supabase = getSupabase();
-        const { data: catalog, error: catalogError } = await supabase.rpc('public_booking_catalog', {
-          p_slug: slug.toLowerCase().trim(),
-        });
-        if (catalogError) throw new Error('לא ניתן לטעון את העסק. נסו לרענן את העמוד.');
+        const normalizedSlug = slug.toLowerCase().trim();
+        const [catalogResult, typeResult, activeResult] = await Promise.all([
+          supabase.rpc('public_booking_catalog', { p_slug: normalizedSlug }),
+          supabase.rpc('public_business_type', { p_slug: normalizedSlug }),
+          supabase.rpc('public_business_is_active', { p_slug: normalizedSlug }),
+        ]);
+        if (catalogResult.error || typeResult.error || activeResult.error) throw new Error('לא ניתן לטעון את העסק. נסו לרענן את העמוד.');
         if (!active) return;
-        if (!catalog?.length) { setBusiness(null); setServices([]); return; }
-        const firstRow = catalog[0];
-        setBusiness({ business_name: firstRow.business_name, address: firstRow.address, slug });
-        setServices(catalog.filter(row => row.service_id).map(row => ({
+        if (activeResult.data !== true || !catalogResult.data?.length) { setBusiness(null); setServices([]); return; }
+        const firstRow = catalogResult.data[0];
+        const businessType = getBusinessModule(typeResult.data);
+        if (!businessType) throw new Error('סוג העסק אינו מוגדר כראוי.');
+        setBusiness({ business_name: firstRow.business_name, address: firstRow.address, city: firstRow.city, customer_information: firstRow.customer_information, cancellation_notice_hours: firstRow.cancellation_notice_hours, business_type: businessType, slug });
+        setServices(catalogResult.data.filter(row => row.service_id).map(row => ({
           id: row.service_id,
           name: row.service_name,
           duration_minutes: row.duration_minutes,
@@ -129,7 +137,7 @@ export default function BusinessProfile({ params }) {
     : '';
 
   if (loading) return (
-    <main dir="rtl" className="flex min-h-svh items-center justify-center bg-[#f7f2ee] px-4 text-[#38252b]">
+    <main id="main-content" tabIndex={-1} dir="rtl" className="flex min-h-svh items-center justify-center bg-[#f7f2ee] px-4 text-[#38252b]">
       <div className="flex items-center gap-3 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] px-5 py-4 text-sm text-[#806d70] shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
         <span className="size-2 animate-pulse rounded-full bg-[#a87d67]" aria-hidden="true" />
         <span role="status">טוען את פרטי העסק...</span>
@@ -138,13 +146,13 @@ export default function BusinessProfile({ params }) {
   );
 
   if (pageError || !business) return (
-    <main dir="rtl" className="flex min-h-svh items-center justify-center bg-[#f7f2ee] px-4 py-10 text-[#38252b]">
+    <main id="main-content" tabIndex={-1} dir="rtl" className="flex min-h-svh items-center justify-center bg-[#f7f2ee] px-4 py-10 text-[#38252b]">
       <section className="w-full max-w-md overflow-hidden rounded-2xl border border-[#eadbd2] bg-[#fffdfa] text-center shadow-[0_18px_46px_rgba(69,32,43,0.10)]">
         <div className="h-1 bg-gradient-to-l from-[#5a2439] via-[#ead8ca] to-[#ad8262]" />
         <div className="px-6 py-9">
-          <Image src={davidHemoLogo} alt="David Hemo" width={76} height={76} className="mx-auto mb-5 size-[76px] rounded-full border border-[#dfcfc5] bg-white object-contain p-1" />
+          <Image src={davidHemoLogo} alt="המספרה של דוד חמו" width={76} height={76} className="mx-auto mb-5 size-[76px] rounded-full border border-[#dfcfc5] bg-white object-contain p-1" />
           <h1 className="text-xl font-semibold text-[#4c1b2b]">{pageError ? 'לא ניתן לטעון את העמוד' : 'העסק לא נמצא'}</h1>
-          <p role={pageError ? 'alert' : 'status'} className="mt-2 text-sm leading-6 text-[#837176]">
+          <p role={pageError ? 'alert' : 'status'} className="mt-2 text-sm leading-6 text-[#755f64]">
             {pageError || 'הקישור אינו זמין כרגע.'}
           </p>
         </div>
@@ -152,25 +160,29 @@ export default function BusinessProfile({ params }) {
     </main>
   );
 
+  if (business.business_type === 'trainer') {
+    return <TrainerModule business={business} services={services} />;
+  }
+
   return (
-    <main dir="rtl" className="relative min-h-svh overflow-x-hidden bg-[#f7f2ee] px-4 pb-10 pt-5 text-[#38252b] sm:px-7 sm:pt-8">
+    <main id="main-content" tabIndex={-1} dir="rtl" className="relative min-h-svh overflow-x-hidden bg-[#f7f2ee] px-4 pb-10 pt-5 text-[#38252b] sm:px-7 sm:pt-8">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_5%_0%,rgba(223,197,184,0.35),transparent_34%),radial-gradient(ellipse_at_95%_75%,rgba(225,210,192,0.24),transparent_30%)]" />
       <div className="relative mx-auto max-w-[1120px]">
         <header className="mb-8 flex items-center gap-4 sm:mb-10">
           <div className="grid size-[68px] shrink-0 place-items-center rounded-full border border-[#dfcfc5] bg-[#fffdfb] shadow-[0_7px_20px_rgba(66,35,44,0.08)] sm:size-[80px]">
-            <Image src={davidHemoLogo} alt="David Hemo" priority className="size-[58px] object-contain sm:size-[68px]" />
+            <Image src={davidHemoLogo} alt="המספרה של דוד חמו" priority className="size-[58px] object-contain sm:size-[68px]" />
           </div>
           <div className="min-w-0">
-            <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#987f70]">קביעת תורים</p>
-            <h1 className="truncate text-xl font-semibold text-[#512135] sm:text-[26px]">{business.business_name}</h1>
-            <p className="mt-1 text-xs text-[#877477]">הזמנה ישירה מול העסק</p>
+            <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.14em] text-[#755f64]">קביעת תורים</p>
+            <h1 className="truncate text-xl font-semibold text-[#512135] sm:text-[1.625rem]">{business.business_name}</h1>
+            <p className="mt-1 text-xs text-[#755f64]">הזמנה ישירה מול העסק</p>
           </div>
         </header>
 
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3 sm:mb-6">
           <div>
-            <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">הזמנה אונליין</p>
-            <h2 className="text-[25px] font-semibold leading-tight text-[#4c2031] sm:text-[30px]">קביעת תור</h2>
+            <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.14em] text-[#755f64]">הזמנה אונליין</p>
+            <h2 className="text-[1.5625rem] font-semibold leading-tight text-[#4c2031] sm:text-[1.875rem]">קביעת תור</h2>
           </div>
           {selectedService && (
             <p className="rounded-full border border-[#e5d5cb] bg-[#fffdfa]/80 px-3 py-1.5 text-xs text-[#7e696c]">
@@ -184,7 +196,7 @@ export default function BusinessProfile({ params }) {
             <div className="border-b border-[#f0e5de] px-5 py-5 sm:px-7">
               <div className="mb-4 flex items-center justify-between gap-3">
                 <div>
-                  <p className="mb-1 text-[10px] font-semibold tracking-[0.12em] text-[#a18476]">{`שלב ${activeStep + 1} מתוך ${bookingSteps.length}`}</p>
+                  <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.12em] text-[#755f64]">{`שלב ${activeStep + 1} מתוך ${bookingSteps.length}`}</p>
                   <h3 className="text-base font-semibold text-[#4c2031]">
                     {!selectedService ? 'בחירת שירות' : !selectedDate ? 'בחירת תאריך ושעה' : !selectedTime ? 'בחירת שעה' : 'פרטי המזמינ/ה'}
                   </h3>
@@ -201,8 +213,8 @@ export default function BusinessProfile({ params }) {
               </div>
               <div aria-label="התקדמות בהזמנה" className="grid grid-cols-3 gap-2">
                 {bookingSteps.map((step, index) => (
-                  <div key={step} aria-current={index === activeStep ? 'step' : undefined} className={`flex items-center gap-2 border-b-2 pb-2 text-[11px] ${index <= activeStep ? 'border-[#5a2439] font-semibold text-[#5a2439]' : 'border-[#eadbd2] text-[#a18d8b]'}`}>
-                    <span className={`grid size-5 shrink-0 place-items-center rounded-full text-[10px] ${index <= activeStep ? 'bg-[#5a2439] text-white' : 'bg-[#f0e6e0] text-[#9a8580]'}`}>{index + 1}</span>
+                  <div key={step} aria-current={index === activeStep ? 'step' : undefined} className={`flex items-center gap-2 border-b-2 pb-2 text-[0.6875rem] ${index <= activeStep ? 'border-[#5a2439] font-semibold text-[#5a2439]' : 'border-[#eadbd2] text-[#755f64]'}`}>
+                    <span className={`grid size-5 shrink-0 place-items-center rounded-full text-[0.625rem] ${index <= activeStep ? 'bg-[#5a2439] text-white' : 'bg-[#f0e6e0] text-[#755f64]'}`}>{index + 1}</span>
                     <span>{step}</span>
                   </div>
                 ))}
@@ -251,7 +263,7 @@ export default function BusinessProfile({ params }) {
             ) : !selectedService ? (
               <div className="p-5 sm:p-7">
                 {services.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-[#d9c8bd] bg-[#faf6f2] px-4 py-8 text-center text-sm text-[#846f70]">לא הוגדרו שירותים להזמנה כרגע.</p>
+                  <p className="rounded-xl border border-dashed border-[#d9c8bd] bg-[#faf6f2] px-4 py-8 text-center text-sm text-[#755f64]">לא הוגדרו שירותים להזמנה כרגע.</p>
                 ) : (
                   <div className="space-y-2.5">
                     {services.map(service => (
@@ -263,7 +275,7 @@ export default function BusinessProfile({ params }) {
                       >
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-semibold text-[#4b2733] sm:text-base">{service.name}</span>
-                          <span className="mt-1 block text-xs text-[#887477]">{service.duration_minutes} דקות</span>
+                          <span className="mt-1 block text-xs text-[#755f64]">{service.duration_minutes} דקות</span>
                         </span>
                         <span className="shrink-0 text-sm font-semibold text-[#755444]">{formatPrice(service.price)}</span>
                       </button>
@@ -294,7 +306,7 @@ export default function BusinessProfile({ params }) {
                   </div>
                 )}
                 {selectedDate && !slotsLoading && !slotError && availableSlots.length === 0 && (
-                  <p role="status" className="rounded-xl border border-[#eadbd2] bg-[#faf6f2] px-4 py-4 text-center text-sm text-[#846f70]">אין שעות פנויות בתאריך הזה.</p>
+                  <p role="status" className="rounded-xl border border-[#eadbd2] bg-[#faf6f2] px-4 py-4 text-center text-sm text-[#755f64]">אין שעות פנויות בתאריך הזה.</p>
                 )}
                 {selectedDate && !slotsLoading && !slotError && availableSlots.length > 0 && (
                   <fieldset>
@@ -345,12 +357,14 @@ export default function BusinessProfile({ params }) {
                         placeholder="050-0000000"
                       />
                     </div>
+                    <BookingConsent cancellationNoticeHours={business.cancellation_notice_hours} />
                     <button
+                      aria-describedby="booking-consent"
                       type="submit"
                       disabled={bookingLoading || slotsLoading}
                       className="min-h-12 w-full rounded-xl bg-[#5a2439] px-5 py-3 text-sm font-semibold text-white shadow-[0_9px_20px_rgba(88,35,56,0.16)] transition hover:bg-[#6b2d44] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
                     >
-                      {bookingLoading ? 'שומרים את התור...' : 'אישור וקביעת תור'}
+                      {bookingLoading ? 'שומרים את התור...' : 'קביעת תור'}
                     </button>
                   </div>
                 )}
@@ -359,12 +373,18 @@ export default function BusinessProfile({ params }) {
           </section>
 
           <aside className="space-y-4">
+            {business.customer_information?.trim() && (
+              <section aria-labelledby="public-customer-information-title" className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
+                <h2 id="public-customer-information-title" className="text-base font-semibold text-[#4c2031]">מידע ללקוחות</h2>
+                <p dir="rtl" className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-[#654f54]">{business.customer_information}</p>
+              </section>
+            )}
             <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
-              <p className="mb-2 text-[10px] font-semibold tracking-[0.12em] text-[#a18476]">פרטי העסק</p>
+              <p className="mb-2 text-[0.625rem] font-semibold tracking-[0.12em] text-[#755f64]">פרטי העסק</p>
               <h2 className="text-base font-semibold text-[#4c2031]">{business.business_name}</h2>
-              {business.address ? (
+              {(business.address || business.city) ? (
                 <a
-                  href={`https://www.waze.com/ul?q=${encodeURIComponent(business.address)}&navigate=yes`}
+                  href={`https://www.waze.com/ul?q=${encodeURIComponent([business.address, business.city].filter(Boolean).join(', '))}&navigate=yes`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mt-4 flex items-start gap-3 rounded-xl bg-[#f8f0eb] p-3 text-xs text-[#725d5e] transition hover:bg-[#f3e8e1]"
@@ -372,17 +392,17 @@ export default function BusinessProfile({ params }) {
                   <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-base text-[#704251]" aria-hidden="true">⌖</span>
                   <span className="min-w-0">
                     <span className="block font-medium">כתובת העסק</span>
-                    <span className="mt-0.5 block break-words text-[#897477]">{business.address}</span>
+                    <span className="mt-0.5 block break-words text-[#755f64]">{[business.address, business.city].filter(Boolean).join(', ')}</span>
                     <span className="mt-2 block font-medium text-[#684150] underline decoration-[#d5bcae] underline-offset-4">פתיחה ב-Waze</span>
                   </span>
                 </a>
               ) : (
-                <p className="mt-3 text-xs text-[#a18d8b]">כתובת לא זמינה</p>
+                <p className="mt-3 text-xs text-[#755f64]">כתובת לא זמינה</p>
               )}
             </section>
 
             <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
-              <p className="mb-3 text-[10px] font-semibold tracking-[0.12em] text-[#a18476]">פרטי התור</p>
+              <p className="mb-3 text-[0.625rem] font-semibold tracking-[0.12em] text-[#755f64]">פרטי התור</p>
               {selectedService ? (
                 <>
                   <h2 className="text-sm font-semibold text-[#4b2733]">{selectedService.name}</h2>
@@ -394,16 +414,11 @@ export default function BusinessProfile({ params }) {
                   </div>
                 </>
               ) : (
-                <p className="text-xs leading-5 text-[#897477]">{services.length ? '—' : 'אין שירותים זמינים כרגע.'}</p>
+                <p className="text-xs leading-5 text-[#755f64]">{services.length ? '—' : 'אין שירותים זמינים כרגע.'}</p>
               )}
             </section>
           </aside>
         </div>
-
-        <footer className="mt-7 flex items-center justify-center gap-2 text-[10px] text-[#9a8580]">
-          <span className="size-1 rounded-full bg-[#b79477]" aria-hidden="true" />
-          <span>הזמנות אונליין · {business.business_name}</span>
-        </footer>
       </div>
     </main>
   );

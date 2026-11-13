@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import type { AuthChangeEvent } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/supabase';
+import { BUSINESS_TYPES, isBusinessType, type BusinessType } from '../lib/businessModules.mjs';
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'recovery';
 type Message = { type: 'success' | 'error'; text: string } | null;
@@ -16,6 +16,7 @@ export default function Home() {
   const [password, setPassword] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [slug, setSlug] = useState('');
+  const [businessType, setBusinessType] = useState<BusinessType>(BUSINESS_TYPES.BARBER);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<Message>(null);
 
@@ -59,6 +60,7 @@ export default function Home() {
         setMessage({ type: 'success', text: 'התחברת בהצלחה. מעבירים אותך לניהול העסק...' });
         window.setTimeout(() => router.push('/panel'), 800);
       } else if (mode === 'signup') {
+        if (!isBusinessType(businessType)) throw new Error('יש לבחור סוג עסק תקין.');
         const { data, error: authError } = await supabase.auth.signUp({ email, password });
         if (authError) throw authError;
         if (!data.user) throw new Error('לא ניתן ליצור את החשבון כרגע. נסי שוב.');
@@ -68,6 +70,7 @@ export default function Home() {
           id: data.user.id,
           business_name: businessName.trim(),
           slug: cleanSlug,
+          business_type: businessType,
         }]);
         if (profileError) throw profileError;
 
@@ -114,7 +117,7 @@ export default function Home() {
         : 'כל מה שצריך לניהול העסק, במקום אחד';
 
   return (
-    <main
+    <main id="main-content" tabIndex={-1}
       dir="rtl"
       className="relative isolate flex min-h-svh items-center justify-center overflow-hidden bg-[#f7f2ee] px-4 py-10 text-[#321b22]"
       style={{
@@ -126,12 +129,12 @@ export default function Home() {
       <section className="w-full max-w-[430px]">
         <header className="mb-7 text-center sm:mb-8">
           <div className="mx-auto mb-5 grid size-[76px] place-items-center rounded-full border border-[#d8c7bb] bg-[#fffdfb]/85 shadow-[0_10px_28px_rgba(75,35,46,0.10)] ring-4 ring-white/40">
-            <Image src="/logo.png" alt="LUMIERA" width={58} height={58} priority className="size-[58px] rounded-full object-contain" />
+            <span dir="ltr" aria-label="MyBooking" className="text-lg font-bold text-[#552034]">MB</span>
           </div>
-          <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#947b68]" dir="ltr">
-            LUMIERA · BUSINESS STUDIO
+          <p className="mb-3 text-[0.625rem] font-semibold uppercase tracking-[0.2em] text-[#755f64]" dir="ltr">
+            MyBooking
           </p>
-          <h1 className="text-[30px] font-semibold leading-tight text-[#4c1b2b] sm:text-[34px]">
+          <h1 className="text-[1.875rem] font-semibold leading-tight text-[#4c1b2b] sm:text-[2.125rem]">
             ניהול העסק שלך, במקום אחד
           </h1>
           <p className="mt-2 text-sm leading-6 text-[#76656a]">תורים, לקוחות, שירותים ו-Smart Fill</p>
@@ -141,9 +144,9 @@ export default function Home() {
           <div className="h-[3px] bg-gradient-to-l from-[#ad8262] via-[#ead8ca] to-[#5a2032]" />
           <div className="p-6 sm:p-8">
             <div className="mb-6 text-right">
-              <p className="mb-1 text-[11px] font-medium text-[#a18272]">אזור לבעלי ובעלות עסקים</p>
+              <p className="mb-1 text-[0.6875rem] font-medium text-[#755f64]">אזור לבעלי ובעלות עסקים</p>
               <h2 className="text-xl font-semibold text-[#3f1b26]">{title}</h2>
-              <p className="mt-1 text-xs leading-5 text-[#837176]">{description}</p>
+              <p className="mt-1 text-xs leading-5 text-[#755f64]">{description}</p>
             </div>
 
             {message && (
@@ -169,6 +172,21 @@ export default function Home() {
                       className="auth-input"
                       placeholder="לדוגמה: הסטודיו של נועה"
                     />
+                  </div>
+                  <div>
+                    <label htmlFor="business-type" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">סוג העסק</label>
+                    <select
+                      id="business-type"
+                      required
+                      value={businessType}
+                      onChange={event => {
+                        if (isBusinessType(event.target.value)) setBusinessType(event.target.value);
+                      }}
+                      className="auth-input"
+                    >
+                      <option value={BUSINESS_TYPES.BARBER}>מספרה / ברבר</option>
+                      <option value={BUSINESS_TYPES.TRAINER}>אימונים אישיים</option>
+                    </select>
                   </div>
                   <div>
                     <label htmlFor="business-slug" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">כתובת לעמוד העסק</label>
@@ -253,11 +271,6 @@ export default function Home() {
             </div>
           </div>
         </div>
-
-        <footer className="mt-6 flex items-center justify-center gap-2 text-[11px] text-[#8d7a78]">
-          <span className="size-1 rounded-full bg-[#b79477]" aria-hidden="true" />
-          <span>מערכת ניהול לעסקים בתחום היופי והטיפוח</span>
-        </footer>
       </section>
     </main>
   );

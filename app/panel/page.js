@@ -5,6 +5,8 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getSupabase } from '../../lib/supabase';
+import { getBusinessModule } from '../../lib/businessModules.mjs';
+import TrainerModule from '../ui/TrainerModule';
 
 const JERUSALEM_TIME_ZONE = 'Asia/Jerusalem';
 
@@ -160,12 +162,30 @@ export default function OwnerPanel() {
         }
         ownerId = user.id;
         const { data: profile, error: profileError } = await supabase
-          .from('profiles').select('id, business_name, slug, address, weekly_hours, cancellation_notice_hours')
+          .from('profiles').select('id, business_name, slug, address, weekly_hours, cancellation_notice_hours, business_type')
           .eq('id', user.id).maybeSingle();
         if (!isCurrent()) return;
         if (profileError) throw new Error('לא ניתן לטעון את פרטי העסק. נסו שוב.');
         if (!profile) throw new Error('לא נמצא עסק המקושר לחשבון זה. יש לפנות לתמיכה.');
         if (profile.id !== user.id) throw new Error('אין הרשאה לצפות בעסק זה.');
+        const businessType = getBusinessModule(profile.business_type);
+        if (!businessType) throw new Error('סוג העסק אינו מוגדר כראוי.');
+
+        if (businessType === 'trainer') {
+          const { data: moduleServices, error: moduleServicesError } = await supabase
+            .from('services')
+            .select('id, profile_id, name, duration_minutes, price, is_active')
+            .eq('profile_id', user.id)
+            .order('name');
+          if (!isCurrent()) return;
+          if (moduleServicesError) throw new Error('לא ניתן לטעון את שירותי העסק. נסו שוב.');
+          if ((moduleServices || []).some(row => row.profile_id !== user.id)) {
+            throw new Error('אין הרשאה לצפות בשירותי העסק.');
+          }
+          setBusiness(profile);
+          setServices(moduleServices || []);
+          return;
+        }
 
         // These filters scope the UI. Supabase RLS must also enforce ownership.
         const [appointmentResult, serviceResult, customerResult] = await Promise.all([
@@ -452,6 +472,7 @@ export default function OwnerPanel() {
       if (resultCode !== 'BOOKED') {
         const resultMessages = {
           SLOT_CONFLICT: 'השעה כבר נתפסה. יש לבחור שעה אחרת.',
+          BUSINESS_TYPE_UNSUPPORTED: 'מודול ההזמנות הזה עדיין אינו זמין לסוג העסק.',
           PAST_APPOINTMENT: 'אי אפשר לקבוע תור במועד שכבר עבר.',
           SERVICE_INACTIVE: 'השירות אינו זמין להזמנה.',
           INVALID_PHONE: 'יש להזין מספר נייד בפורמט ‎+9725XXXXXXXX.',
@@ -782,6 +803,10 @@ export default function OwnerPanel() {
       {linkMessage && <p role="status" className="mt-2 text-[11px] text-[#7b6467]">{linkMessage}</p>}
     </section>
   );
+
+  if (business && getBusinessModule(business.business_type) === 'trainer') {
+    return <TrainerModule business={business} services={services} mode="owner" onLogout={logout} />;
+  }
 
   return (
     <main dir="rtl" className="relative min-h-svh overflow-x-hidden bg-[#f7f2ee] pb-24 text-[#38252b] lg:pb-10">
