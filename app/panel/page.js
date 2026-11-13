@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getSupabase } from '../../lib/supabase';
 import { getBusinessModule } from '../../lib/businessModules.mjs';
+import BusinessInformationForm from './BusinessInformationForm';
 import TrainerModule from '../ui/TrainerModule';
 
 const JERUSALEM_TIME_ZONE = 'Asia/Jerusalem';
@@ -162,7 +163,7 @@ export default function OwnerPanel() {
         }
         ownerId = user.id;
         const { data: profile, error: profileError } = await supabase
-          .from('profiles').select('id, business_name, slug, address, weekly_hours, cancellation_notice_hours, business_type')
+          .from('profiles').select('id, business_name, slug, address, city, customer_information, weekly_hours, cancellation_notice_hours, business_type')
           .eq('id', user.id).maybeSingle();
         if (!isCurrent()) return;
         if (profileError) throw new Error('לא ניתן לטעון את פרטי העסק. נסו שוב.');
@@ -1290,6 +1291,10 @@ export default function OwnerPanel() {
                       {business.address && <div><p className="text-[11px] text-[#9a8076]">כתובת העסק</p><p className="mt-1 text-sm text-[#654f54]">{business.address}</p></div>}
                     </div>
                   </div>
+                  <BusinessInformationForm
+                    business={business}
+                    onSaved={values => setBusiness(current => current ? { ...current, ...values } : current)}
+                  />
                   <form onSubmit={saveCancellationNotice} className="space-y-4 rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
                     <div>
                       <h3 className="text-sm font-semibold text-[#4c2031]">מדיניות ביטול עצמי</h3>

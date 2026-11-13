@@ -83,6 +83,9 @@ function makeState(businessType = 'trainer') {
     ownerId: OWNER_ID,
     businessName: businessType === 'trainer' ? 'סטודיו E2E' : 'מספרת E2E',
     businessSlug: businessType === 'trainer' ? 'trainer-e2e' : 'barber-e2e',
+    businessInformation: { address: 'כתובת בדיקה', city: '', customer_information: '' },
+    businessInformationSaveFails: false,
+    profileUpdateFilter: null,
     services,
     appointments: businessType === 'barber' ? [{
       id: '8d000000-0000-4000-8000-000000000701',
@@ -300,12 +303,20 @@ async function installLocalMocks(page, state) {
       state.businessType = profile.business_type;
       return json(null, 201);
     }
-    if (url.pathname === '/mock-supabase/rest/v1/profiles') {
+    if (url.pathname === '/mock-supabase/rest/v1/profiles' && method === 'PATCH') {
+      state.profileUpdateFilter = url.searchParams.get('id');
+      if (state.businessInformationSaveFails) {
+        return json({ message: 'Profile update rejected by E2E fixture.' }, 403);
+      }
+      state.businessInformation = { ...state.businessInformation, ...request.postDataJSON() };
+      return json({ id: state.ownerId, ...state.businessInformation });
+    }
+    if (url.pathname === '/mock-supabase/rest/v1/profiles' && method === 'GET') {
       return json({
         id: state.ownerId,
         business_name: state.businessName,
         slug: state.businessSlug,
-        address: 'כתובת בדיקה',
+        ...state.businessInformation,
         weekly_hours: {},
         cancellation_notice_hours: 24,
         business_type: state.businessType,
@@ -342,25 +353,25 @@ async function installLocalMocks(page, state) {
         case 'public_booking_catalog':
           return json(state.businessType === 'barber' ? state.services.filter(service => service.is_active).map(service => ({
             business_name: state.businessName,
-            address: 'כתובת בדיקה',
+            address: state.businessInformation.address,
             gallery_urls: [],
             service_id: service.id,
             service_name: service.name,
             duration_minutes: service.duration_minutes,
             price: service.price,
-            city: null,
-            customer_information: null,
+            city: state.businessInformation.city,
+            customer_information: state.businessInformation.customer_information,
             cancellation_notice_hours: 24,
           })) : [{
             business_name: 'סטודיו E2E',
-            address: 'כתובת בדיקה',
+            address: state.businessInformation.address,
             gallery_urls: [],
             service_id: SERVICE_STRENGTH_ID,
             service_name: 'אימון כוח',
             duration_minutes: 45,
             price: 160,
-            city: null,
-            customer_information: null,
+            city: state.businessInformation.city,
+            customer_information: state.businessInformation.customer_information,
             cancellation_notice_hours: 24,
           }]);
         case 'public_available_slots':
@@ -614,5 +625,72 @@ test('barber onboarding, service setup, public booking, cancellation, and appoin
   await expect(page.getByRole('heading', { name: 'מספרת E2E', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'הושלם', exact: true }).click();
   await expect(page.getByText('הושלם', { exact: true })).toBeVisible();
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('owner business information loads, saves, and appears on the public booking page', async ({ page }) => {
+  const state = makeState('barber');
+  state.businessInformation = {
+    address: 'רחוב ישן 1',
+    city: 'חיפה',
+    customer_information: 'יש חניה בחצר.',
+  };
+  await installLocalMocks(page, state);
+  await loginOwner(page, state.businessType);
+  await page.getByRole('button', { name: 'העסק שלי', exact: true }).click();
+
+  const address = page.getByLabel('כתובת העסק');
+  const city = page.getByLabel('עיר');
+  const information = page.getByRole('textbox', { name: 'מידע ללקוחות' });
+  await expect(address).toHaveValue('רחוב ישן 1');
+  await expect(city).toHaveValue('חיפה');
+  await expect(information).toHaveValue('יש חניה בחצר.');
+  await expect(address).toHaveAttribute('maxlength', '300');
+  await expect(city).toHaveAttribute('maxlength', '100');
+  await expect(information).toHaveAttribute('maxlength', '3000');
+
+  await address.fill('שדרות החדשות 12');
+  await city.fill('תל אביב');
+  await information.fill('חניה ברחוב. נא להגיע בזמן.');
+  await page.getByRole('button', { name: 'שמירת כתובת ומידע ללקוחות' }).click();
+  await expect(page.getByRole('status')).toContainText('נשמרו ומוצגים בעמוד ההזמנות');
+  expect(state.businessInformation).toEqual({
+    address: 'שדרות החדשות 12',
+    city: 'תל אביב',
+    customer_information: 'חניה ברחוב. נא להגיע בזמן.',
+  });
+  expect(state.profileUpdateFilter).toBe(`eq.${OWNER_ID}`);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'העסק שלי', exact: true }).click();
+  await expect(page.getByLabel('כתובת העסק')).toHaveValue('שדרות החדשות 12');
+  await expect(page.getByLabel('עיר')).toHaveValue('תל אביב');
+  await expect(page.getByRole('textbox', { name: 'מידע ללקוחות' })).toHaveValue('חניה ברחוב. נא להגיע בזמן.');
+
+  await page.goto('/barber-e2e');
+  await expect(page.getByRole('heading', { name: 'מידע ללקוחות' })).toBeVisible();
+  await expect(page.getByText('חניה ברחוב. נא להגיע בזמן.')).toBeVisible();
+  await expect(page.getByText('שדרות החדשות 12, תל אביב')).toBeVisible();
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('owner business information save failure keeps the draft and reports an error', async ({ page }) => {
+  const state = makeState('barber');
+  state.businessInformationSaveFails = true;
+  await installLocalMocks(page, state);
+  await loginOwner(page, state.businessType);
+  await page.getByRole('button', { name: 'העסק שלי', exact: true }).click();
+
+  await page.getByLabel('כתובת העסק').fill('כתובת שעדיין לא נשמרה');
+  await page.getByLabel('עיר').fill('ירושלים');
+  await page.getByRole('textbox', { name: 'מידע ללקוחות' }).fill('הטיוטה נשארת לאחר שגיאה.');
+  await page.getByRole('button', { name: 'שמירת כתובת ומידע ללקוחות' }).click();
+
+  await expect(page.getByRole('form', { name: 'כתובת ומידע ללקוחות' }).getByRole('alert'))
+    .toContainText('לא ניתן לשמור את פרטי העסק');
+  await expect(page.getByLabel('כתובת העסק')).toHaveValue('כתובת שעדיין לא נשמרה');
+  await expect(page.getByLabel('עיר')).toHaveValue('ירושלים');
+  await expect(page.getByRole('textbox', { name: 'מידע ללקוחות' })).toHaveValue('הטיוטה נשארת לאחר שגיאה.');
+  expect(state.businessInformation).toEqual({ address: 'כתובת בדיקה', city: '', customer_information: '' });
   expect(state.blockedRequests).toEqual([]);
 });
