@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+playwright-report/
+test-results/
 /.phase2-test/.work/
 
 # next.js

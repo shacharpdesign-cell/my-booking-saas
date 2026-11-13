@@ -1,0 +1,34 @@
+import { defineConfig } from '@playwright/test';
+
+const baseURL = 'http://127.0.0.1:3188';
+
+export default defineConfig({
+  testDir: './e2e',
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: 'list',
+  timeout: 45_000,
+  expect: { timeout: 8_000 },
+  outputDir: 'test-results',
+  use: {
+    baseURL,
+    browserName: 'chromium',
+    headless: true,
+    trace: 'retain-on-failure',
+  },
+  webServer: {
+    command: 'npm run dev -- --hostname 127.0.0.1 --port 3188',
+    url: baseURL,
+    timeout: 120_000,
+    reuseExistingServer: false,
+    env: {
+      NEXT_PUBLIC_SUPABASE_URL: `${baseURL}/mock-supabase`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'playwright-anon-fixture-only',
+      BOOKING_DATABASE_URL: '',
+      BOOKING_DATABASE_CA: '',
+      SUPABASE_SERVICE_ROLE_KEY: '',
+      PILOT_MAINTENANCE_MODE: 'false',
+    },
+  },
+});

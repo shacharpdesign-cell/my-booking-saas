@@ -6,7 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:e2e": "playwright test",
+    "test:trainer-api-e2e": "playwright test --config=playwright.api.config.js",
+    "test:business-modules": "node --test lib/businessModules.test.mjs",
+    "test:platform-admin": "node --test lib/platformAdmin.test.mjs",
+    "test:trusted-client-ip": "node --test lib/trustedClientIp.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.1",
@@ -17,6 +22,7 @@
     "react-dom": "19.2.8"
   },
   "devDependencies": {
+    "@playwright/test": "^1.64.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
