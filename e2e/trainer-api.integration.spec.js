@@ -10,17 +10,16 @@ function ipHeaders(address) {
   };
 }
 
-test('real trainer booking API enforces tenant, capacity, and one-use cancellation', async ({ request }) => {
-  expect(new URL(appOrigin).hostname).toBe('127.0.0.1');
-  expect(sessionId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+test('booking APIs reject forged client IP headers before database access', async ({ request }) => {
   const forgedHeaders = {
     'x-real-ip': '198.51.100.10',
+    'x-forwarded-for': 'not-an-ip',
   };
   const forgedBooking = await request.post('/api/bookings', {
     headers: forgedHeaders,
     data: {
       slug: 'fixture-business-b',
-      serviceId: '00000000-0000-4000-8000-000000000001',
+      serviceId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
       localDate: '2030-01-02',
       localStart: '10:00',
       customerName: 'Forged IP probe',
@@ -28,13 +27,19 @@ test('real trainer booking API enforces tenant, capacity, and one-use cancellati
     },
   });
   expect(forgedBooking.status()).toBe(503);
+  expect(await forgedBooking.json()).toEqual({ error: 'שירות ההזמנות אינו מוגדר כראוי.' });
 
   const forgedTrainerBooking = await request.post('/api/trainer/bookings', {
     headers: forgedHeaders,
-    data: { slug: 'fixture-business-b', sessionId, customerName: 'Forged IP probe', phone: '0503456789' },
+    data: { slug: 'fixture-business-b', sessionId: '00000000-0000-4000-8000-000000000001', customerName: 'Forged IP probe', phone: '0503456789' },
   });
   expect(forgedTrainerBooking.status()).toBe(503);
+  expect(await forgedTrainerBooking.json()).toEqual({ error: 'שירות ההרשמה אינו מוגדר כראוי.' });
+});
 
+test('real trainer booking API enforces tenant, capacity, and one-use cancellation', async ({ request }) => {
+  expect(new URL(appOrigin).hostname).toBe('127.0.0.1');
+  expect(sessionId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   const validIpBooking = await request.post('/api/bookings', {
     headers: ipHeaders('198.51.100.21'),
     data: {
