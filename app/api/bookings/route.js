@@ -1,6 +1,7 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
-import { getBookingDatabase } from '../../../lib/bookingDatabase';
+import { queryBookingDatabase } from '../../../lib/bookingDatabase';
+import { getTrustedClientIp } from '../../../lib/trustedClientIp.mjs';
 
 export const runtime = 'nodejs';
 
@@ -16,6 +17,9 @@ function json(body, status = 200) {
 }
 
 export async function POST(request) {
+  if (process.env.PILOT_MAINTENANCE_MODE === 'true') {
+    return json({ error: 'Booking is temporarily unavailable.' }, 503);
+  }
   let body;
   try {
     body = await request.json();
@@ -40,6 +44,45 @@ export async function POST(request) {
     return json({ error: 'בדקו את פרטי ההזמנה ונסו שוב.' }, 400);
   }
 
+  const clientAddress = getTrustedClientIp(request.headers, process.env.VERCEL === '1');
+  const rateLimitSecret = process.env.BOOKING_RATE_LIMIT_SECRET;
+  if (!clientAddress || !rateLimitSecret || Buffer.byteLength(rateLimitSecret) < 32) {
+    return json({ error: 'שירות ההזמנות אינו מוגדר כראוי.' }, 503);
+  }
+
+  try {
+    const bucketHash = createHmac('sha256', rateLimitSecret)
+      .update(`${slug}:${clientAddress}`)
+      .digest('hex');
+    const limit = await queryBookingDatabase(
+      'SELECT public.consume_booking_rate_limit($1) AS result_code',
+      [bucketHash],
+    );
+    const rateResult = limit.rows[0]?.result_code;
+    if (rateResult === 'PILOT_CLOSED') {
+      return json({ error: 'Booking is temporarily unavailable.' }, 503);
+    }
+    if (rateResult === 'RATE_LIMITED') {
+      return Response.json({ error: 'נסי שוב בעוד דקה.' }, {
+        status: 429,
+        headers: { 'Cache-Control': 'no-store', 'Retry-After': '60', 'Referrer-Policy': 'no-referrer' },
+      });
+    }
+    if (rateResult !== 'ALLOWED') throw new Error('Booking rate limiter failed closed.');
+  } catch (error) {
+    const knownFailures = new Map([
+      ['Booking database is not configured.', 'DB_URL_MISSING'],
+      ['Booking database connection is invalid.', 'DB_URL_INVALID'],
+      ['Booking database must use the restricted booking_api role over TLS.', 'DB_ROLE_OR_TLS_CONFIG'],
+      ['Booking database connection failed role/TLS verification.', 'DB_ROLE_OR_TLS_MISMATCH'],
+    ]);
+    const failureClass = error?.code || error?.cause?.code
+      || knownFailures.get(error?.message)
+      || 'DATABASE_ERROR';
+    console.error('Public booking rate-limit database failure', failureClass);
+    return json({ error: 'שירות ההזמנות אינו זמין כרגע.' }, 503);
+  }
+
   const parsedPhone = parsePhoneNumberFromString(rawPhone, 'IL');
   if (!parsedPhone || !parsedPhone.isValid() || parsedPhone.country !== 'IL' || parsedPhone.getType() !== 'MOBILE') {
     return json({ error: 'יש להזין מספר נייד ישראלי תקין.' }, 400);
@@ -48,7 +91,7 @@ export async function POST(request) {
   const managementToken = randomBytes(32).toString('hex');
   const managementTokenHash = createHash('sha256').update(managementToken).digest('hex');
   try {
-    const result = await getBookingDatabase().query(
+    const result = await queryBookingDatabase(
       'SELECT public.booking_create($1, $2::uuid, $3::date, $4::time, $5, $6, $7) AS result_code',
       [slug, serviceId, localDate, localStart, customerName, parsedPhone.number, managementTokenHash],
     );
