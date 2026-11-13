@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import Accessibility from "./ui/Accessibility";
+import PublicFooter from "./ui/PublicFooter";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -13,8 +15,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "LUMIERA | ניהול והזמנת תורים",
-  description: "LUMIERA — מערכת לניהול העסק והזמנת תורים אונליין.",
+  title: "MyBooking | ניהול והזמנת תורים",
+  description: "MyBooking — מערכת לניהול העסק והזמנת תורים אונליין.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -24,7 +26,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       dir="rtl"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <a href="#main-content" className="skip-link">דילוג לתוכן הראשי</a>
+        {children}
+        <PublicFooter />
+        <Accessibility />
+      </body>
     </html>
   );
 }

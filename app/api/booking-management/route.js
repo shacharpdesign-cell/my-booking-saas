@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { getBookingDatabase } from '../../../lib/bookingDatabase';
+import { queryBookingDatabase } from '../../../lib/bookingDatabase';
 
 export const runtime = 'nodejs';
 
@@ -11,6 +11,9 @@ function json(body, status = 200) {
 }
 
 export async function POST(request) {
+  if (process.env.PILOT_MAINTENANCE_MODE === 'true') {
+    return json({ error: 'Appointment management is temporarily unavailable.' }, 503);
+  }
   let body;
   try {
     body = await request.json();
@@ -27,9 +30,8 @@ export async function POST(request) {
 
   const tokenHash = createHash('sha256').update(token).digest('hex');
   try {
-    const database = getBookingDatabase();
     if (action === 'lookup') {
-      const result = await database.query(
+      const result = await queryBookingDatabase(
         'SELECT * FROM public.customer_appointment_management($1)',
         [tokenHash],
       );
@@ -37,7 +39,7 @@ export async function POST(request) {
       return json(result.rows[0]);
     }
 
-    const result = await database.query(
+    const result = await queryBookingDatabase(
       'SELECT public.customer_cancel_appointment($1, $2) AS result_code',
       [tokenHash, reason || null],
     );
