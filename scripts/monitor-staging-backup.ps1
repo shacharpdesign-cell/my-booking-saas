@@ -7,9 +7,9 @@ $statusLog=Join-Path $LogDirectory 'staging-backup-status.jsonl'
 $alertLog=Join-Path $LogDirectory 'staging-backup-alerts.jsonl'
 
 try{
-  $configPath=Join-Path $env:LOCALAPPDATA 'MyBooking\backup\staging-backup.xml'
-  if(-not (Test-Path -LiteralPath $configPath)){throw 'Secure Staging backup configuration missing.'}
-  $latest=Get-ChildItem -LiteralPath ([string](Import-Clixml -LiteralPath $configPath).IndependentBackupDirectory) -Directory -ErrorAction SilentlyContinue|
+  $backupDirectory='C:\secure-release\staging-independent-backups'
+  if(-not (Test-Path -LiteralPath $backupDirectory -PathType Container)){throw 'Independent Staging backup directory missing.'}
+  $latest=Get-ChildItem -LiteralPath $backupDirectory -Directory -ErrorAction SilentlyContinue|
     Sort-Object Name -Descending|Select-Object -First 1
   if(-not $latest){throw 'No backup run found.'}
   $manifest=Join-Path $latest.FullName 'manifest.json'
