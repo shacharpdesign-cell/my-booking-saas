@@ -1,0 +1,58 @@
+Smart Fill Barber Acceptance - Raw Evidence
+Report date: 2026-12-22
+
+[UNIT TEST]
+Command: node --test lib/barberSmartFill.test.mjs
+Result:
+passed=5
+failed=0
+cancelled=0
+skipped=0
+1 preferred weekday and hour receive behavioral scores
+2 cancelled slot on another weekday reduces weekday fit
+3 ranking returns exactly five customers with deterministic order
+4 no completed history does not receive a behavioral ranking
+5 cancellation frequency reduces score and waitlist consent increases it
+
+[HOSTED STAGING SCHEMA CHECK]
+Service: booking-staging
+Function command: to_regprocedure('public.barber_smart_fill_rank_customers(uuid)')
+Table command: to_regclass('public.barber_smart_fill_rankings')
+Result: migration=missing
+Result: function=missing
+
+[LOCALLY AVAILABLE SCREENSHOTS]
+test-results/growth-dashboard-barber.png
+- Local E2E owner dashboard screenshot.
+- The dashboard showed zero appointments, customers, revenue and Smart Fill recommendations.
+- Not hosted Staging evidence.
+
+test-results/growth-smart-fill-recommendations.png
+- Local Smart Fill page screenshot.
+- No recommendations were populated.
+- Not hosted Staging evidence.
+
+test-results/.last-run.json
+status=passed
+failedTests=[]
+
+[GIT]
+HEAD=8ac4635f0e36cb85498607d57155341cb252d7e8
+subject=checkpoint: staging release execution evidence
+Smart Fill files were untracked in git status:
+lib/barberSmartFill.mjs
+lib/barberSmartFill.test.mjs
+supabase/migrations/20261229000000_barber_behavioral_smart_fill.sql
+smart-fill-scenarios.mjs
+
+[SYNTHETIC FIXTURE COUNTS]
+Fixture: docs/phase-2b/fixtures/synthetic-seed.sql
+customers=24
+patternRows=23
+generatedAppointments=98
+extraA05NoShow=1
+extraA11Completed=4
+explicitScenarioAppointments=7
+totalAppointments=110
+Hosted staged customers confirmed=0
+Hosted staged appointments confirmed=0

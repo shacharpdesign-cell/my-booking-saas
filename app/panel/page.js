@@ -104,6 +104,7 @@ export default function OwnerPanel() {
   const [dashboardCustomThrough, setDashboardCustomThrough] = useState(() => jerusalemDateKey(new Date()));
   const [growthRequests, setGrowthRequests] = useState([]);
   const [growthOpportunities, setGrowthOpportunities] = useState([]);
+  const [barberSmartFillRankings, setBarberSmartFillRankings] = useState({});
   const [growthLoading, setGrowthLoading] = useState(false);
   const [growthMessage, setGrowthMessage] = useState('');
   const [whatsappPreview, setWhatsappPreview] = useState({ customerName: '', phone: '', message: '' });
@@ -469,7 +470,11 @@ export default function OwnerPanel() {
         if (!active) return;
         setRecommendationNow(new Date().toISOString());
         if (!requestsResult.error) setGrowthRequests(requestsResult.data || []);
-        if (!opportunitiesResult.error) setGrowthOpportunities(opportunitiesResult.data || []);
+        if (!opportunitiesResult.error) {
+          const opportunities = opportunitiesResult.data || [];
+          setGrowthOpportunities(opportunities);
+          if (business?.business_type === 'barber') void loadBarberSmartFillRankings(opportunities);
+        }
         if (!actionsResult.error) setRecommendationActions((actionsResult.data || []).map(action => ({
           opportunityId: action.opportunity_id,
           status: action.status,
@@ -483,7 +488,7 @@ export default function OwnerPanel() {
       }
     })();
     return () => { active = false; };
-  }, [business?.id, attempt]);
+  }, [business?.id, business?.business_type, attempt]);
 
   const bookingCustomerName = bookingCustomerMode === 'existing' ? bookingSelectedCustomer?.name : bookingNewName.trim();
   const bookingCustomerPhone = bookingCustomerMode === 'existing' ? bookingSelectedCustomer?.phone : bookingNewPhone.trim();
@@ -784,6 +789,21 @@ export default function OwnerPanel() {
     if (index > 0) setBookingStep(bookingSteps[index - 1].id);
   }
 
+  async function loadBarberSmartFillRankings(opportunities) {
+    if (!opportunities?.length) {
+      setBarberSmartFillRankings({});
+      return;
+    }
+    const supabase = getSupabase();
+    const entries = await Promise.all(opportunities.map(async (opportunity) => {
+      const { data, error } = await supabase.rpc('barber_smart_fill_rank_customers', {
+        p_opportunity_id: opportunity.opportunity_id,
+      });
+      return [opportunity.opportunity_id, error ? [] : (data || [])];
+    }));
+    setBarberSmartFillRankings(Object.fromEntries(entries));
+  }
+
   async function generateSmartFill() {
     setGrowthLoading(true);
     setGrowthMessage('');
@@ -798,7 +818,9 @@ export default function OwnerPanel() {
         supabase.rpc('growth_owner_list_opportunities'),
       ]);
       setGrowthRequests(requestsResult.data || []);
-      setGrowthOpportunities(opportunitiesResult.data || []);
+      const opportunities = opportunitiesResult.data || [];
+      setGrowthOpportunities(opportunities);
+      if (business?.business_type === 'barber') await loadBarberSmartFillRankings(opportunities);
       setGrowthMessage(`זוהו ${Number(data)||0} הזדמנויות חדשות.`);
     } catch {
       setGrowthMessage('לא ניתן ליצור המלצות כרגע. בדקו שהבקשות והעותקים זמינים לעסק.');
@@ -1694,8 +1716,13 @@ export default function OwnerPanel() {
                         return true;
                       }).map(opportunity => {
                         const service = opportunity.service_id ? serviceById.get(opportunity.service_id) : null;
-                        const eligible = customerSummaries.filter(customer => opportunity.eligible_customer_ids?.includes(customer.id)
-                          || (!opportunity.eligible_customer_ids?.length && customer.services?.includes(service?.name)));
+                        const barberRankings = business?.business_type === 'barber'
+                          ? (barberSmartFillRankings[opportunity.opportunity_id] || [])
+                          : [];
+                        const eligible = barberRankings.length > 0
+                          ? barberRankings.map(ranking => customerSummaries.find(customer => customer.id === ranking.customer_id)).filter(Boolean)
+                          : customerSummaries.filter(customer => opportunity.eligible_customer_ids?.includes(customer.id)
+                            || (!opportunity.eligible_customer_ids?.length && customer.services?.includes(service?.name)));
                         return (
                           <article key={opportunity.opportunity_id} className="rounded-xl border border-[#e4d8d0] p-4">
                             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1712,11 +1739,29 @@ export default function OwnerPanel() {
                                 <button type="button" onClick={() => createOfferLink(opportunity)} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">יצירת קישור הצעה</button>
                               </div>
                             </div>
+                            {barberRankings.length > 0 && (
+                              <div className="mt-3 space-y-2" aria-label="דירוג לקוחות מומלצים">
+                                {barberRankings.map((ranking, index) => {
+                                  const customer = customerSummaries.find(item => item.id === ranking.customer_id);
+                                  if (!customer) return null;
+                                  return (
+                                    <div key={ranking.customer_id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#f8f3ef] px-3 py-3">
+                                      <div>
+                                        <p className="text-xs font-semibold text-[#704454]">#{index+1} · {customer.name} · ציון התאמה {Number(ranking.ranking_score).toFixed(1)}/100</p>
+                                        <p className="mt-1 text-xs leading-5 text-[#806c6e]">{ranking.explanation_he}</p>
+                                        <p className="mt-1 text-[11px] text-[#806c6e]">יום {Number(ranking.preferred_weekday_score)} · שעה {Number(ranking.preferred_hour_score)} · שירות {Number(ranking.service_preference_score)} · מרווח {Number(ranking.average_interval_score)} · ביקור צפוי {Number(ranking.next_visit_score)} · שכיחות {Number(ranking.frequency_score)} · ביטולים {Number(ranking.cancellation_score)} · no-show {Number(ranking.no_show_score)} · רשימת המתנה {Number(ranking.waitlist_score)} · תקשורת {Number(ranking.communication_consent_score)}</p>
+                                      </div>
+                                      <button type="button" onClick={()=>prepareWhatsApp(opportunity,customer)} className="rounded-lg bg-[#f5ede7] px-3 py-2 text-xs text-[#704454]">הכנת הצעה · {customer.name}</button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                             <div className="mt-3 flex flex-wrap gap-2">
-                              {eligible.slice(0,4).map(customer => (
+                              {barberRankings.length === 0 && eligible.slice(0,4).map(customer => (
                                 <button key={customer.id} type="button" onClick={()=>prepareWhatsApp(opportunity,customer)} className="rounded-lg bg-[#f5ede7] px-3 py-2 text-xs text-[#704454]">הכנת WhatsApp · {customer.name}</button>
                               ))}
-                              {eligible.length===0 && <p className="text-xs text-[#806c6e]">אין לקוח היסטורי מתאים ללא נתונים נוספים. יש לבדוק את בקשות הביקוש.</p>}
+                              {eligible.length===0 && barberRankings.length===0 && <p className="text-xs text-[#806c6e]">אין לקוח היסטורי מתאים ללא נתונים נוספים. יש לבדוק את בקשות הביקוש.</p>}
                             </div>
                           </article>
                         );

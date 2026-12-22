@@ -1,0 +1,28 @@
+2026-12-22 Smart Fill BARBER implementation raw evidence
+
+Unit: node --test lib/barberSmartFill.test.mjs
+passed=7 failed=0
+
+Lint: npm run lint
+passed=0 errors, 0 warnings
+
+TypeScript: npx tsc --noEmit --incremental false
+passed
+
+Build: npm run build
+compiled successfully; 40 static pages
+
+Minimal PostgreSQL migration SQL-check:
+- 20261229000000_barber_behavioral_smart_fill.sql applied through COMMIT
+- RPC returned 1 scored row in a synthetic customer/consent/waitlist fixture
+- Sample RPC score breakdown: 100.000 total, weekday 25, hour 12, service 25, interval 15, next_visit 5, recency 7, frequency 3, cancellation 5, no_show 5, waitlist 5, communication 5
+
+Disposable fullstack harness:
+- 180 customers and 1000 appointments seeded
+- BARBER migration and ranking test reached/passed its slice
+- Harness later stopped on existing notification_automation.sql assertion: Due notification job was not claimed exactly once
+
+Hosted Staging direct check:
+- public.barber_smart_fill_rankings=missing
+- public.barber_smart_fill_rank_customers(uuid)=missing
+- no hosted acceptance URL/account/refill evidence claimed
