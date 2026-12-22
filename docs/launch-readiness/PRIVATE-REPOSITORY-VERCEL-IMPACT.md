@@ -1,5 +1,31 @@
 # Private Repository / Vercel Impact Assessment
 
+## Verified Private Backup State
+
+- Private backup repository: https://github.com/shacharpdesign-cell/my-booking-saas-backup
+- Remote name: `private-backup`
+- Dedicated remote branch: `backup/checkpoint-morning-billing-20261222`
+- Initial pushed commit: `bfba42b5d2d3459d79828fa64ce3e8f6abbae3fd`
+- Original `origin` remains public and unchanged.
+- The private backup remote has no Vercel project integration in this workspace.
+
+## Ongoing Backup Commands
+
+```powershell
+cd C:\Users\shach\my-booking-saas
+git fetch private-backup --prune
+git push private-backup checkpoint/morning-billing-20261222:refs/heads/backup/checkpoint-morning-billing-20261222
+```
+
+## Ongoing Restore Commands
+
+```powershell
+git fetch private-backup --prune
+git switch --detach private-backup/backup/checkpoint-morning-billing-20261222
+# Or create an isolated recovery worktree:
+git worktree add C:\Users\shach\mybooking-private-recovery private-backup/backup/checkpoint-morning-billing-20261222
+```
+
 ## Current State
 
 - Repository: https://github.com/shacharpdesign-cell/my-booking-saas
