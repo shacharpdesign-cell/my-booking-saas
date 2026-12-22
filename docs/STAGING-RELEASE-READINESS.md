@@ -57,7 +57,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create-staging-relea
 - Customer push migration passed a network-isolated PostgreSQL 17.6 acceptance container with role/tenant assertions.
 - Static Staging migration contract validation passed.
 - The synthetic full-sequence attempt was not a valid application baseline because it omitted the three migrations already applied in Staging; it stopped at `20261218000000` with `public.profiles` missing.
-- A complete isolated validation requires restoring or reconstructing the exact three-migration Staging baseline before applying the 14 pending migrations.
+- The exact sanitized baseline hash differs from the reviewed hash, so the existing transformation refused to execute. This is a release blocker: use the separately approved current baseline export or a new reviewed baseline hash.
+- Full Supabase-compatible role, extension and ownership restoration requires an approved isolated Supabase project, not plain Docker PostgreSQL.
 - Supabase-compatible role and extension evidence is still required from an approved isolated Supabase project, not a plain Docker PostgreSQL substitute.
 
 ## Customer Push Click-Through

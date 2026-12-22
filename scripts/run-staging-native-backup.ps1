@@ -13,8 +13,9 @@ $statusLog=Join-Path $BackupDirectory 'native-backup-status.jsonl'
 function Write-Status([hashtable]$Record){($Record|ConvertTo-Json -Compress)|Add-Content -LiteralPath $statusLog -Encoding UTF8}
 
 try{
-  $pgDump=Get-Command pg_dump.exe -ErrorAction SilentlyContinue
-  $pgDumpAll=Get-Command pg_dumpall.exe -ErrorAction SilentlyContinue
+  $nativeBin='C:\Users\shach\.copilot\tools\postgresql-17.6-1-windows-x64\pgsql\bin'
+  $pgDump=Get-Command (Join-Path $nativeBin 'pg_dump.exe') -ErrorAction SilentlyContinue
+  $pgDumpAll=Get-Command (Join-Path $nativeBin 'pg_dumpall.exe') -ErrorAction SilentlyContinue
   $age=Get-Command age.exe -ErrorAction SilentlyContinue
   if(-not $pgDump-or -not $pgDumpAll){throw 'Native PostgreSQL client tools missing: pg_dump.exe and pg_dumpall.exe are required.'}
   if(-not $age){throw 'Native age encryption CLI missing: age.exe is required.'}
@@ -33,13 +34,15 @@ try{
 
   $oldService=$env:PGSERVICEFILE;$oldPass=$env:PGPASSFILE;$oldCa=$env:PGSSLROOTCERT;$oldMode=$env:PGSSLMODE;$oldTimeout=$env:PGCONNECT_TIMEOUT
   try{
-    $env:PGSERVICEFILE=$service;$env:PGPASSFILE=$pgpass;$env:PGSSLROOTCERT=$ca;$env:PGSSLMODE='require';$env:PGCONNECT_TIMEOUT='15'
-    & $pgDump.Source '--dbname=service=booking-staging' '--format=custom' '--no-owner' '--no-acl' '--compress=9' '--file='+ (Join-Path $runDirectory 'staging-database.dump')
+    $env:PGSERVICEFILE=$service;$env:PGSERVICE='booking-staging';$env:PGPASSFILE=$pgpass;$env:PGSSLROOTCERT=$ca;$env:PGSSLMODE='require';$env:PGCONNECT_TIMEOUT='15'
+    $databaseOutput='--file='+(Join-Path $runDirectory 'staging-database.dump')
+    & $pgDump.Source '--dbname=service=booking-staging' '--format=custom' '--no-owner' '--no-acl' '--compress=9' $databaseOutput
     if($LASTEXITCODE-ne 0){throw 'Native pg_dump failed.'}
-    & $pgDumpAll.Source '--globals-only' '--no-role-passwords' '--file='+ (Join-Path $runDirectory 'staging-globals.sql')
+    $globalsOutput='--file='+(Join-Path $runDirectory 'staging-globals.sql')
+    & $pgDumpAll.Source '--globals-only' '--no-role-passwords' $globalsOutput
     if($LASTEXITCODE-ne 0){throw 'Native pg_dumpall failed.'}
   }finally{
-    $env:PGSERVICEFILE=$oldService;$env:PGPASSFILE=$oldPass;$env:PGSSLROOTCERT=$oldCa;$env:PGSSLMODE=$oldMode;$env:PGCONNECT_TIMEOUT=$oldTimeout
+    $env:PGSERVICEFILE=$oldService;$env:PGSERVICE=$null;$env:PGPASSFILE=$oldPass;$env:PGSSLROOTCERT=$oldCa;$env:PGSSLMODE=$oldMode;$env:PGCONNECT_TIMEOUT=$oldTimeout
   }
 
   $databasePlain=Join-Path $runDirectory 'staging-database.dump'
