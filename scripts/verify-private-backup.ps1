@@ -4,7 +4,7 @@ param(
   [string]$Repository = 'my-booking-saas-backup',
   [string]$RemoteName = 'private-backup',
   [string]$ExpectedBranch = 'checkpoint/morning-billing-20261222',
-  [string]$ExpectedSha = 'cd68c8af6960f55ab49d2c37cadb2e0c43ecb3aa'
+  [string]$ExpectedSha = '54ec8da64c7f34aba3dce356f67ba68e5cee51ce'
 )
 
 $ErrorActionPreference = 'Stop'
