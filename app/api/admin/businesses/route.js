@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseAdmin } from '../../../../lib/supabaseAdmin';
 import { isBusinessStatus, validateBusinessInvitation } from '../../../../lib/platformAdmin.mjs';
+import { readMutationJson } from '../../../../lib/requestLimits.mjs';
+import { getMorningEnvironmentConfig, MorningProviderAdapter } from '../../../../lib/morningProvider.mjs';
 
 export const runtime = 'nodejs';
 
@@ -18,8 +20,7 @@ function getInviteRedirectUrl() {
   if (!configuredBaseUrl) return null;
   try {
     const url = new URL(configuredBaseUrl);
-    const localHttp = process.env.NODE_ENV === 'development'
-      && url.protocol === 'http:'
+    const localHttp = url.protocol === 'http:'
       && ['localhost', '127.0.0.1'].includes(url.hostname);
     if (url.protocol !== 'https:' && !localHttp) return null;
     return new URL('/invite', url.origin).toString();
@@ -58,6 +59,20 @@ export async function GET(request) {
   const context = await getAuthorizedAdmin(request);
   if (context.response) return context.response;
 
+  const action = new URL(request.url).searchParams.get('action');
+  if (action === 'billing-health') {
+    const config = getMorningEnvironmentConfig();
+    const health = await new MorningProviderAdapter(config).verifySandboxConnectivity();
+    return json({ provider:'morning', ...health });
+  }
+  if (action === 'billing') {
+    const { data: overview, error: overviewError } = await context.supabase.rpc('platform_admin_billing_overview');
+    if (overviewError) return json({ error:'Billing overview is unavailable.' }, 503);
+    const { data: businesses, error: listError } = await context.supabase.rpc('platform_admin_billing_businesses',{ p_search:'',p_limit:200,p_offset:0 });
+    if (listError) return json({ error:'Billing business directory is unavailable.' }, 503);
+    return json({ overview:overview||{}, businesses:businesses||[] });
+  }
+
   const { data, error } = await context.supabase.rpc('platform_admin_list_businesses', {
     p_limit: 200,
     p_offset: 0,
@@ -73,11 +88,21 @@ export async function POST(request) {
   const context = await getAuthorizedAdmin(request);
   if (context.response) return context.response;
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: 'Invalid business request.' }, 400);
+  const parsed = await readMutationJson(request);
+  if (parsed.error === 'payload-too-large') return json({ error: 'בקשה גדולה מדי.' }, 413);
+  if (parsed.error) return json({ error: 'Invalid business request.' }, 400);
+  const body = parsed.body;
+
+  if (body?.action === 'manual-payment') {
+    if (!body.profileId || !uuidPattern.test(body.profileId)
+        || !Number.isInteger(body.amountMinor) || body.amountMinor < 0
+        || body.currency !== 'ILS' || !/^\d{4}-\d{2}$/.test(body.period || '')
+        || typeof body.note !== 'string' || body.note.trim().length < 3 || body.note.length > 1000) {
+      return json({ error:'Invalid manual payment correction.' }, 400);
+    }
+    const { data: correctionId, error: correctionError } = await context.supabase.rpc('platform_admin_record_manual_payment',{ p_profile_id:body.profileId,p_amount_minor:body.amountMinor,p_currency:'ILS',p_billing_period:body.period,p_note:body.note.trim() });
+    if (correctionError) return json({ error:'Manual payment correction was not recorded.' }, correctionError.code === '42501' ? 403 : 400);
+    return json({ correctionId,status:'recorded' }, 201);
   }
 
   const invitation = validateBusinessInvitation(body);
@@ -147,12 +172,10 @@ export async function PATCH(request) {
   const context = await getAuthorizedAdmin(request);
   if (context.response) return context.response;
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: 'Invalid business status request.' }, 400);
-  }
+  const parsed = await readMutationJson(request);
+  if (parsed.error === 'payload-too-large') return json({ error: 'בקשה גדולה מדי.' }, 413);
+  if (parsed.error) return json({ error: 'Invalid business status request.' }, 400);
+  const body = parsed.body;
 
   if (!body || typeof body !== 'object' || Array.isArray(body)
       || typeof body.businessId !== 'string'

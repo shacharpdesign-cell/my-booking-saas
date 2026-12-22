@@ -1,9 +1,10 @@
 import { defineConfig } from '@playwright/test';
 
-const baseURL = 'http://127.0.0.1:3188';
+const baseURL = 'http://127.0.0.1:3191';
 
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/trainer-api.integration.spec.js',
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -18,7 +19,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run dev -- --hostname 127.0.0.1 --port 3188',
+    command: 'npm run build && npm run start -- --hostname 127.0.0.1 --port 3191',
     url: baseURL,
     timeout: 120_000,
     reuseExistingServer: false,

@@ -85,7 +85,14 @@ function makeState(businessType = 'trainer') {
     businessSlug: businessType === 'trainer' ? 'trainer-e2e' : 'barber-e2e',
     businessInformation: { address: 'כתובת בדיקה', city: '', customer_information: '' },
     businessInformationSaveFails: false,
+    weeklyHours: {},
     profileUpdateFilter: null,
+    profileExists: true,
+    signupMetadata: {},
+    signupImmediateSession: false,
+    profileInsertCount: 0,
+    profileInsertFails: false,
+    adminBusinesses: [],
     services,
     appointments: businessType === 'barber' ? [{
       id: '8d000000-0000-4000-8000-000000000701',
@@ -102,6 +109,8 @@ function makeState(businessType = 'trainer') {
       cancellation_reason: null,
     }] : [],
     managementAppointment: null,
+    managementTokenConsumed: false,
+    cancellationWindowClosed: false,
     sessions: [pastSession, futureSession],
     registrations: new Map([
       [PAST_SESSION_ID, [{
@@ -236,16 +245,46 @@ async function installLocalMocks(page, state) {
     }
     if (url.pathname === '/api/booking-management' && method === 'POST') {
       const body = request.postDataJSON();
-      if (body.token !== BARBER_TOKEN || !state.managementAppointment) {
+      if (body.token !== BARBER_TOKEN || !state.managementAppointment || state.managementTokenConsumed) {
         return json({ error: 'Invalid management link.' }, 404);
       }
       if (body.action === 'cancel') {
+        if (state.cancellationWindowClosed) {
+          return json({ resultCode: 'CANCELLATION_WINDOW_CLOSED' }, 409);
+        }
         state.managementAppointment.status = 'cancelled';
         state.managementAppointment.can_cancel = false;
         state.managementAppointment.cancelled_by = 'customer';
         state.managementAppointment.cancellation_reason = body.reason;
+        state.managementTokenConsumed = true;
+        return json({ resultCode: 'CANCELLED' });
       }
       return json(state.managementAppointment);
+    }
+    if (url.pathname === '/api/admin/businesses') {
+      if (request.headers().authorization !== 'Bearer local-e2e-access-token') {
+        return json({ error: 'Authentication required.' }, 401);
+      }
+      if (method === 'GET') return json({ businesses: state.adminBusinesses });
+      if (method === 'POST') {
+        const body = request.postDataJSON();
+        const business = {
+          id: OTHER_OWNER_ID,
+          business_name: body.businessName,
+          slug: body.slug,
+          business_type: body.businessType,
+          business_status: 'suspended',
+        };
+        state.adminBusinesses.push(business);
+        return json({ businessId: business.id, invitationSent: true, businessStatus: 'suspended' }, 201);
+      }
+      if (method === 'PATCH') {
+        const body = request.postDataJSON();
+        const business = state.adminBusinesses.find(row => row.id === body.businessId);
+        if (!business) return json({ error: 'Business not found.' }, 404);
+        business.business_status = body.businessStatus;
+        return json(body);
+      }
     }
     if (url.pathname.startsWith('/api/')) {
       state.blockedRequests.push(`${method} ${url.pathname}`);
@@ -253,18 +292,23 @@ async function installLocalMocks(page, state) {
     }
 
     if (url.pathname === '/mock-supabase/auth/v1/signup' && method === 'POST') {
-      return json({
-        user: {
-          id: state.ownerId,
-          aud: 'authenticated',
-          role: 'authenticated',
-          email: 'owner@example.test',
-          app_metadata: { provider: 'email', providers: ['email'] },
-          user_metadata: {},
-          created_at: '2026-01-01T00:00:00.000Z',
-        },
-        session: null,
-      });
+      state.signupMetadata = request.postDataJSON().data || {};
+      const user = {
+        id: state.ownerId,
+        aud: 'authenticated',
+        role: 'authenticated',
+        email: 'owner@example.test',
+        app_metadata: { provider: 'email', providers: ['email'] },
+        user_metadata: state.signupMetadata,
+        created_at: '2026-01-01T00:00:00.000Z',
+      };
+      return json(state.signupImmediateSession ? {
+        user,
+        access_token: 'local-e2e-access-token',
+        token_type: 'bearer',
+        expires_in: 3600,
+        refresh_token: 'local-e2e-refresh-token',
+      } : { user, session: null });
     }
     if (url.pathname === '/mock-supabase/auth/v1/token' && method === 'POST') {
       const user = {
@@ -273,7 +317,7 @@ async function installLocalMocks(page, state) {
         role: 'authenticated',
         email: 'owner@example.test',
         app_metadata: { provider: 'email', providers: ['email'] },
-        user_metadata: {},
+        user_metadata: state.signupMetadata,
         created_at: '2026-01-01T00:00:00.000Z',
       };
       return json({
@@ -297,7 +341,12 @@ async function installLocalMocks(page, state) {
       });
     }
     if (url.pathname === '/mock-supabase/rest/v1/profiles' && method === 'POST') {
+      if (state.profileInsertFails) {
+        return json({ message: 'Profile creation failed in E2E fixture.' }, 403);
+      }
       const profile = request.postDataJSON()[0];
+      state.profileExists = true;
+      state.profileInsertCount += 1;
       state.businessName = profile.business_name;
       state.businessSlug = profile.slug;
       state.businessType = profile.business_type;
@@ -308,16 +357,22 @@ async function installLocalMocks(page, state) {
       if (state.businessInformationSaveFails) {
         return json({ message: 'Profile update rejected by E2E fixture.' }, 403);
       }
-      state.businessInformation = { ...state.businessInformation, ...request.postDataJSON() };
-      return json({ id: state.ownerId, ...state.businessInformation });
+      const updates = request.postDataJSON();
+      if (Object.hasOwn(updates, 'weekly_hours')) {
+        state.weeklyHours = updates.weekly_hours;
+      } else {
+        state.businessInformation = { ...state.businessInformation, ...updates };
+      }
+      return json({ id: state.ownerId, ...state.businessInformation, weekly_hours: state.weeklyHours });
     }
     if (url.pathname === '/mock-supabase/rest/v1/profiles' && method === 'GET') {
+      if (!state.profileExists) return json([]);
       return json({
         id: state.ownerId,
         business_name: state.businessName,
         slug: state.businessSlug,
         ...state.businessInformation,
-        weekly_hours: {},
+        weekly_hours: state.weeklyHours,
         cancellation_notice_hours: 24,
         business_type: state.businessType,
       });
@@ -579,6 +634,9 @@ test('public trainer booking returns a cancellation link and cancellation consum
 
 test('barber onboarding, service setup, public booking, cancellation, and appointment management', async ({ page }) => {
   const state = makeState('barber');
+  const browserConsole = [];
+  page.on('console', message => browserConsole.push(message.text()));
+  state.profileExists = false;
   await installLocalMocks(page, state);
 
   await page.goto('/');
@@ -588,9 +646,11 @@ test('barber onboarding, service setup, public booking, cancellation, and appoin
   await page.getByLabel('כתובת אימייל').fill('owner@example.test');
   await page.getByLabel('סיסמה').fill('local-e2e-password');
   await page.getByRole('button', { name: 'פתיחת עסק חדש', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('העסק נפתח');
+  await expect(page.getByRole('status')).toContainText('לאמת את הדוא״ל');
+  expect(state.profileInsertCount).toBe(0);
 
   await loginOwner(page, state.businessType);
+  expect(state.profileInsertCount).toBe(1);
   await page.getByRole('button', { name: 'שירותים', exact: true }).click();
   await page.getByLabel('שם השירות').fill('תספורת ועיצוב');
   await page.getByLabel('משך בדקות').fill('45');
@@ -610,6 +670,7 @@ test('barber onboarding, service setup, public booking, cancellation, and appoin
   await page.getByLabel('טלפון נייד').fill('0501234567');
   await page.getByRole('button', { name: 'קביעת תור' }).click();
   await expect(page.getByRole('heading', { name: 'התור נקבע בהצלחה' })).toBeVisible();
+  expect(browserConsole.some(message => message.includes('0501234567') || message.includes('לקוח E2E'))).toBe(false);
   expect(state.barberBookingBody).toMatchObject({ slug: 'barber-e2e', serviceId: state.services[1].id });
   expect(state.blockedRequests).toEqual([]);
 
@@ -619,12 +680,105 @@ test('barber onboarding, service setup, public booking, cancellation, and appoin
   await page.getByRole('button', { name: 'ביטול התור' }).click();
   await expect(page.getByRole('status')).toContainText('התור בוטל');
   await expect(page.getByText('בוטל', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'ביטול התור' })).toHaveCount(0);
+  await expect(page.locator('main').getByRole('alert')).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe('');
+  expect(state.managementTokenConsumed).toBe(true);
 
   await loginOwner(page, state.businessType);
   await expect(page.getByRole('button', { name: /יומן/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'מספרת E2E', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'הושלם', exact: true }).click();
   await expect(page.getByText('הושלם', { exact: true })).toBeVisible();
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('barber cancellation deadline failure preserves the appointment', async ({ page }) => {
+  const state = makeState('barber');
+  state.cancellationWindowClosed = true;
+  state.managementAppointment = {
+    business_name: state.businessName,
+    service_name: 'תספורת E2E',
+    start_time: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    status: 'scheduled',
+    can_cancel: true,
+    cancellation_notice_hours: 24,
+  };
+  await installLocalMocks(page, state);
+  await page.goto(`/manage#${BARBER_TOKEN}`);
+  await page.getByRole('button', { name: 'ביטול התור' }).click();
+  await expect(page.locator('main').getByRole('alert')).toContainText('מועד הביטול האחרון עבר');
+  await expect(page.getByText('מתוכנן', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'ביטול התור' })).toBeVisible();
+  expect(state.managementTokenConsumed).toBe(false);
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('confirmed signup retries a failed profile creation after sign-in', async ({ page }) => {
+  const state = makeState('barber');
+  state.profileExists = false;
+  state.profileInsertFails = true;
+  state.signupMetadata = { booking_signup: {
+    business_name: state.businessName, slug: state.businessSlug, business_type: state.businessType,
+  } };
+  await installLocalMocks(page, state);
+  await page.goto('/');
+  await page.getByLabel('כתובת אימייל').fill('owner@example.test');
+  await page.getByLabel('סיסמה').fill('local-e2e-password');
+  await page.getByRole('button', { name: 'התחברות' }).click();
+  await expect(page.locator('main').getByRole('alert')).toContainText('פתיחת העסק לא הושלמה');
+  expect(state.profileInsertCount).toBe(0);
+  state.profileInsertFails = false;
+  await page.getByRole('button', { name: 'התחברות' }).click();
+  await page.waitForURL('**/panel');
+  expect(state.profileInsertCount).toBe(1);
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('signup with an immediate session creates the owner profile', async ({ page }) => {
+  const state = makeState('barber');
+  state.profileExists = false;
+  state.signupImmediateSession = true;
+  await installLocalMocks(page, state);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'פתיחת עסק חדש' }).click();
+  await page.getByLabel('שם העסק').fill('מספרת E2E');
+  await page.getByLabel('כתובת לעמוד העסק').fill('barber-e2e');
+  await page.getByLabel('כתובת אימייל').fill('owner@example.test');
+  await page.getByLabel('סיסמה').fill('local-e2e-password');
+  await page.getByRole('button', { name: 'פתיחת עסק חדש', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('העסק נפתח');
+  expect(state.profileInsertCount).toBe(1);
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('existing owner profile is preserved despite invalid pending metadata', async ({ page }) => {
+  const state = makeState('barber');
+  state.signupMetadata = { booking_signup: { slug: 'invalid slug' } };
+  await installLocalMocks(page, state);
+  await loginOwner(page, state.businessType);
+  expect(state.profileInsertCount).toBe(0);
+  expect(state.businessName).toBe('מספרת E2E');
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('platform admin creates and activates a business on a mobile viewport', async ({ page }) => {
+  const state = makeState('barber');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installLocalMocks(page, state);
+  await loginOwner(page, state.businessType);
+  await page.goto('/admin');
+  await expect(page.getByRole('heading', { name: 'ניהול עסקים' })).toBeVisible();
+  await page.getByLabel('אימייל בעל/ת העסק').fill('new-owner@example.test');
+  await page.getByLabel('שם העסק').fill('עסק חדש');
+  await page.getByLabel('כתובת העסק', { exact: true }).fill('new-business');
+  await page.getByLabel('סוג העסק').selectOption('trainer');
+  await page.getByRole('button', { name: 'יצירת עסק ושליחת הזמנה' }).click();
+  await expect(page.getByRole('status')).toContainText('ההזמנה נשלחה');
+  const row = page.getByRole('row').filter({ hasText: 'עסק חדש' });
+  await expect(row).toContainText('מושהה');
+  await row.getByRole('button', { name: 'הפעלה' }).click();
+  await expect(row).toContainText('פעיל');
   expect(state.blockedRequests).toEqual([]);
 });
 
@@ -692,5 +846,54 @@ test('owner business information save failure keeps the draft and reports an err
   await expect(page.getByLabel('עיר')).toHaveValue('ירושלים');
   await expect(page.getByRole('textbox', { name: 'מידע ללקוחות' })).toHaveValue('הטיוטה נשארת לאחר שגיאה.');
   expect(state.businessInformation).toEqual({ address: 'כתובת בדיקה', city: '', customer_information: '' });
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('owner can edit and persist minute-accurate weekly opening hours', async ({ page }) => {
+  const state = makeState('barber');
+  state.weeklyHours = {
+    0: { is_open: true, start: '08:15', end: '16:45' },
+    2: null,
+  };
+  await installLocalMocks(page, state);
+  await loginOwner(page, state.businessType);
+  await page.getByRole('button', { name: 'העסק שלי', exact: true }).click();
+
+  await expect(page.getByRole('checkbox', { name: 'ראשון' })).toBeChecked();
+  await expect(page.getByRole('textbox', { name: 'ראשון: שעת פתיחה' })).toHaveValue('08:15');
+  await expect(page.getByRole('textbox', { name: 'ראשון: שעת סגירה' })).toHaveValue('16:45');
+  await page.getByRole('checkbox', { name: 'ראשון' }).uncheck();
+  await page.getByRole('checkbox', { name: 'שלישי' }).check();
+  await page.getByRole('textbox', { name: 'שלישי: שעת פתיחה' }).fill('09:30');
+  await page.getByRole('textbox', { name: 'שלישי: שעת סגירה' }).fill('18:15');
+  await page.getByRole('button', { name: 'שמור שעות פעילות' }).click();
+
+  await expect(page.getByRole('status')).toContainText('שעות הפעילות נשמרו');
+  expect(state.profileUpdateFilter).toBe(`eq.${OWNER_ID}`);
+  expect(state.weeklyHours['0']).toMatchObject({ is_open: false, start: '08:15', end: '16:45' });
+  expect(state.weeklyHours['2']).toMatchObject({ is_open: true, start: '09:30', end: '18:15' });
+  expect(Object.keys(state.weeklyHours)).toHaveLength(7);
+  expect(state.blockedRequests).toEqual([]);
+});
+
+test('owner weekly-hours save failure preserves the last saved schedule', async ({ page }) => {
+  const state = makeState('barber');
+  state.weeklyHours = {
+    0: { is_open: true, start: '08:15', end: '16:45' },
+  };
+  state.businessInformationSaveFails = true;
+  await installLocalMocks(page, state);
+  await loginOwner(page, state.businessType);
+  await page.getByRole('button', { name: 'העסק שלי', exact: true }).click();
+  await page.getByRole('textbox', { name: 'ראשון: שעת פתיחה' }).fill('09:15');
+  await page.getByRole('button', { name: 'שמור שעות פעילות' }).click();
+
+  await expect(page.getByText('לא ניתן לשמור את שעות הפעילות. בדקו את ההתחברות והרשאות העסק ונסו שוב'))
+    .toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'ראשון: שעת פתיחה' })).toHaveValue('09:15');
+  expect(state.weeklyHours).toEqual({
+    0: { is_open: true, start: '08:15', end: '16:45' },
+  });
+  expect(state.profileUpdateFilter).toBe(`eq.${OWNER_ID}`);
   expect(state.blockedRequests).toEqual([]);
 });

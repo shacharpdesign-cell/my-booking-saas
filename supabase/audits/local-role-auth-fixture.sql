@@ -1,0 +1,17 @@
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE authenticator NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+CREATE ROLE supabase_admin NOLOGIN;
+CREATE ROLE booking_executor NOLOGIN;
+CREATE ROLE booking_api LOGIN;
+
+CREATE SCHEMA auth;
+CREATE TABLE auth.users (id uuid PRIMARY KEY);
+CREATE FUNCTION auth.uid()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+AS 'SELECT NULL::uuid';
+
+CREATE EXTENSION btree_gist;

@@ -3,13 +3,13 @@ import BookingConsent from '../ui/BookingConsent';
 import Image from 'next/image';
 import { useEffect, useState, use } from 'react';
 import { getSupabase } from '../../lib/supabase';
-import { sendWhatsAppNotification } from '../../lib/notification';
 import davidHemoLogo from '../../logos/David Hemo.png';
 import TrainerModule from '../ui/TrainerModule';
 import { getBusinessModule } from '../../lib/businessModules.mjs';
 
 export default function BusinessProfile({ params }) {
   const resolvedParams = use(params); const slug = resolvedParams?.slug;
+  const isDemoBusiness = typeof slug === 'string' && slug.toLowerCase().trim() === 'studio-luma-demo';
   const [business, setBusiness] = useState(null); const [services, setServices] = useState([]); const [loading, setLoading] = useState(true);
   const [selectedService, setSelectedService] = useState(null); const [selectedDate, setSelectedDate] = useState('');
   const [availableSlots, setAvailableSlots] = useState([]); const [selectedTime, setSelectedTime] = useState('');
@@ -21,6 +21,14 @@ export default function BusinessProfile({ params }) {
   const [slotError, setSlotError] = useState('');
   const [bookingError, setBookingError] = useState('');
   const [slotsLoading, setSlotsLoading] = useState(false);
+  const [demandName, setDemandName] = useState('');
+  const [demandPhone, setDemandPhone] = useState('');
+  const [demandStart, setDemandStart] = useState('09:00');
+  const [demandEnd, setDemandEnd] = useState('18:00');
+  const [demandConsent, setDemandConsent] = useState(false);
+  const [demandOfferConsent, setDemandOfferConsent] = useState(false);
+  const [demandPreference, setDemandPreference] = useState('whatsapp');
+  const [demandMessage, setDemandMessage] = useState('');
   const [slotAttempt, setSlotAttempt] = useState(0);
 
   useEffect(() => {
@@ -31,6 +39,27 @@ export default function BusinessProfile({ params }) {
       try {
         const supabase = getSupabase();
         const normalizedSlug = slug.toLowerCase().trim();
+        if (normalizedSlug === 'studio-luma-demo') {
+          setBusiness({
+            business_name: 'Studio Luma',
+            address: null,
+            city: 'Tel Aviv',
+            customer_information: 'זהו עסק הדגמה. ניתן להתרשם מהשירותים ומהזמינות, אך לא ניתן לבצע הזמנות בפועל.',
+            cancellation_notice_hours: 24,
+            business_type: 'salon',
+            slug: 'studio-luma-demo',
+          });
+          setServices([
+            { id: 'luma-womens-cut', name: 'תספורת נשים', duration_minutes: 60, price: 180 },
+            { id: 'luma-mens-cut', name: 'תספורת גברים', duration_minutes: 30, price: 90 },
+            { id: 'luma-blowdry', name: 'פן ועיצוב שיער', duration_minutes: 45, price: 120 },
+            { id: 'luma-roots', name: 'צבע שורשים', duration_minutes: 90, price: 260 },
+            { id: 'luma-full-color', name: 'צבע מלא', duration_minutes: 120, price: 420 },
+            { id: 'luma-repair', name: 'טיפול ושיקום שיער', duration_minutes: 60, price: 220 },
+          ]);
+          setLoading(false);
+          return;
+        }
         const [catalogResult, typeResult, activeResult] = await Promise.all([
           supabase.rpc('public_booking_catalog', { p_slug: normalizedSlug }),
           supabase.rpc('public_business_type', { p_slug: normalizedSlug }),
@@ -42,7 +71,18 @@ export default function BusinessProfile({ params }) {
         const firstRow = catalogResult.data[0];
         const businessType = getBusinessModule(typeResult.data);
         if (!businessType) throw new Error('סוג העסק אינו מוגדר כראוי.');
-        setBusiness({ business_name: firstRow.business_name, address: firstRow.address, city: firstRow.city, customer_information: firstRow.customer_information, cancellation_notice_hours: firstRow.cancellation_notice_hours, business_type: businessType, slug });
+        const isDemo = normalizedSlug === 'studio-luma-demo';
+        setBusiness({
+          business_name: isDemo ? 'Studio Luma' : firstRow.business_name,
+          address: isDemo ? null : firstRow.address,
+          city: isDemo ? 'Tel Aviv' : firstRow.city,
+          customer_information: isDemo
+            ? 'זהו עסק הדגמה. ניתן להתרשם מהשירותים ומהזמינות, אך לא ניתן לבצע הזמנות בפועל.'
+            : firstRow.customer_information,
+          cancellation_notice_hours: isDemo ? 24 : firstRow.cancellation_notice_hours,
+          business_type: businessType,
+          slug,
+        });
         setServices(catalogResult.data.filter(row => row.service_id).map(row => ({
           id: row.service_id,
           name: row.service_name,
@@ -68,6 +108,30 @@ export default function BusinessProfile({ params }) {
       setSelectedTime('');
       setSlotError('');
       try {
+        if (isDemoBusiness) {
+          const date = new Date(`${selectedDate}T12:00:00Z`);
+          const day = date.getUTCDay();
+          if (day === 6) {
+            if (active) setAvailableSlots([]);
+            return;
+          }
+          const windows = day === 5
+            ? [[9 * 60, 14 * 60]]
+            : day === 0
+              ? [[9 * 60, 13 * 60], [14 * 60, 18 * 60]]
+              : [[9 * 60, 18 * 60]];
+          const slots = [];
+          const duration = selectedService.duration_minutes || 60;
+          for (const [start, close] of windows) {
+            for (let candidate = start; candidate + duration <= close; candidate += 30) {
+              const hour = Math.floor(candidate / 60);
+              const minute = candidate % 60;
+              slots.push(`${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
+            }
+          }
+          if (active) setAvailableSlots(slots);
+          return;
+        }
         const { data, error } = await getSupabase().rpc('public_available_slots', {
           p_slug: business.slug,
           p_service_id: selectedService.id,
@@ -83,10 +147,52 @@ export default function BusinessProfile({ params }) {
     }
     void getSlots();
     return () => { active = false; };
-  }, [selectedDate, business, selectedService, slotAttempt]);
+  }, [selectedDate, business, selectedService, slotAttempt, isDemoBusiness]);
+
+  const handleDemand = async (event) => {
+    event.preventDefault();
+    if (!business || !selectedService || !demandConsent) {
+      setDemandMessage('יש למלא פרטים ולהסכים לקבלת פנייה.');
+      return;
+    }
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+    try {
+      const response = await fetch('/api/growth/demand', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          slug: business.slug,
+          serviceId: selectedService.id,
+          customerName: demandName,
+          phone: demandPhone,
+          preferredDates: [selectedDate].filter(Boolean),
+          preferredStart: demandStart,
+          preferredEnd: demandEnd,
+          communicationPreference: demandPreference,
+          consent: true,
+          offerConsent: demandOfferConsent,
+          managementToken: token,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'לא ניתן לשמור את הבקשה.');
+      setDemandMessage('בקשת ההזמנה נשמרה. ניתן לבטלה דרך הקישור שנוצר עבורך.');
+      setDemandName('');
+      setDemandPhone('');
+      setDemandConsent(false);
+      setDemandOfferConsent(false);
+    } catch (error) {
+      setDemandMessage(error instanceof Error ? error.message : 'לא ניתן לשמור את הבקשה.');
+    }
+  };
 
   const handleBook = async (e) => {
     e.preventDefault();
+    if (isDemoBusiness) {
+      setBookingError('זהו עסק הדגמה. הזמנות בפועל מושבתות ואינן נשמרות.');
+      return;
+    }
     if (bookingLoading || slotsLoading || slotError || !business || !selectedService || !selectedDate || !selectedTime || !availableSlots.includes(selectedTime) || !customerName.trim() || !customerPhone.trim()) return;
     setBookingLoading(true);
     setBookingError('');
@@ -117,7 +223,6 @@ export default function BusinessProfile({ params }) {
       setManagementToken(result.managementToken);
       setManagementLinkCopied(false);
       setBookingSuccess(true);
-      await sendWhatsAppNotification(customerPhone, `התור נקבע ל-${selectedDate} ב-${selectedTime}! 🎉`);
     } catch {
       setBookingError('לא ניתן להשלים את ההזמנה. נסו שוב.');
     } finally {
@@ -130,6 +235,22 @@ export default function BusinessProfile({ params }) {
   const formatPrice = price => new Intl.NumberFormat('he-IL', {
     style: 'currency', currency: 'ILS', maximumFractionDigits: 0,
   }).format(Number(price));
+  const jerusalemDateKey = date => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Jerusalem',
+    }).formatToParts(date).reduce((fields, part) => ({ ...fields, [part.type]: part.value }), {});
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
+  const addJerusalemDays = days => {
+    const date = new Date(`${jerusalemDateKey(new Date())}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+  const dateShortcuts = [
+    { label: 'היום', date: addJerusalemDays(0) },
+    { label: 'מחר', date: addJerusalemDays(1) },
+    { label: 'בעוד יומיים', date: addJerusalemDays(2) },
+  ];
   const selectedDateLabel = selectedDate
     ? new Intl.DateTimeFormat('he-IL', {
       weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
@@ -168,12 +289,23 @@ export default function BusinessProfile({ params }) {
     <main id="main-content" tabIndex={-1} dir="rtl" className="relative min-h-svh overflow-x-hidden bg-[#f7f2ee] px-4 pb-10 pt-5 text-[#38252b] sm:px-7 sm:pt-8">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_5%_0%,rgba(223,197,184,0.35),transparent_34%),radial-gradient(ellipse_at_95%_75%,rgba(225,210,192,0.24),transparent_30%)]" />
       <div className="relative mx-auto max-w-[1120px]">
+        {isDemoBusiness && (
+          <div role="note" className="mb-5 rounded-xl border border-[#d9c9b4] bg-[#f7efe3] px-4 py-3 text-sm font-medium text-[#5f4a3d] sm:mb-6">
+            <span className="ml-2 rounded-md bg-[#5a2439] px-2 py-1 text-xs font-bold text-white">DEMO</span>
+            זהו עסק הדגמה. ניתן להתרשם מהשירותים ומהזמינות, אך לא ניתן לבצע הזמנות בפועל.
+          </div>
+        )}
+
         <header className="mb-8 flex items-center gap-4 sm:mb-10">
           <div className="grid size-[68px] shrink-0 place-items-center rounded-full border border-[#dfcfc5] bg-[#fffdfb] shadow-[0_7px_20px_rgba(66,35,44,0.08)] sm:size-[80px]">
-            <Image src={davidHemoLogo} alt="המספרה של דוד חמו" priority className="size-[58px] object-contain sm:size-[68px]" />
+            {isDemoBusiness ? (
+              <span className="grid size-[58px] place-items-center rounded-full bg-[#5a2439] text-lg font-semibold text-white sm:size-[68px]" aria-label="Studio Luma">SL</span>
+            ) : (
+              <Image src={davidHemoLogo} alt={business.business_name} priority className="size-[58px] object-contain sm:size-[68px]" />
+            )}
           </div>
           <div className="min-w-0">
-            <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.14em] text-[#755f64]">קביעת תורים</p>
+            <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.14em] text-[#755f64]">{['beauty','wellness'].includes(business.business_type) ? 'קביעת טיפולים' : 'קביעת תורים'}</p>
             <h1 className="truncate text-xl font-semibold text-[#512135] sm:text-[1.625rem]">{business.business_name}</h1>
             <p className="mt-1 text-xs text-[#755f64]">הזמנה ישירה מול העסק</p>
           </div>
@@ -182,7 +314,7 @@ export default function BusinessProfile({ params }) {
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3 sm:mb-6">
           <div>
             <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.14em] text-[#755f64]">הזמנה אונליין</p>
-            <h2 className="text-[1.5625rem] font-semibold leading-tight text-[#4c2031] sm:text-[1.875rem]">קביעת תור</h2>
+            <h2 className="text-[1.5625rem] font-semibold leading-tight text-[#4c2031] sm:text-[1.875rem]">{['beauty','wellness'].includes(business.business_type) ? 'קביעת טיפול' : 'קביעת תור'}</h2>
           </div>
           {selectedService && (
             <p className="rounded-full border border-[#e5d5cb] bg-[#fffdfa]/80 px-3 py-1.5 text-xs text-[#7e696c]">
@@ -198,7 +330,7 @@ export default function BusinessProfile({ params }) {
                 <div>
                   <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.12em] text-[#755f64]">{`שלב ${activeStep + 1} מתוך ${bookingSteps.length}`}</p>
                   <h3 className="text-base font-semibold text-[#4c2031]">
-                    {!selectedService ? 'בחירת שירות' : !selectedDate ? 'בחירת תאריך ושעה' : !selectedTime ? 'בחירת שעה' : 'פרטי המזמינ/ה'}
+                    {!selectedService ? (['beauty','wellness'].includes(business.business_type) ? 'בחירת טיפול' : 'בחירת שירות') : !selectedDate ? 'בחירת תאריך ושעה' : !selectedTime ? 'בחירת שעה' : 'פרטי המזמינ/ה'}
                   </h3>
                 </div>
                 {selectedService && (
@@ -291,11 +423,26 @@ export default function BusinessProfile({ params }) {
                     id="booking-date"
                     type="date"
                     required
-                    min={new Date().toISOString().split('T')[0]}
+                    min={jerusalemDateKey(new Date())}
                     value={selectedDate}
-                    onChange={event => { setSelectedDate(event.target.value); setSelectedTime(''); setAvailableSlots([]); setBookingError(''); }}
+                    aria-describedby="booking-date-help"
+                    onChange={event => { setSelectedDate(event.target.value); setSelectedTime(''); setAvailableSlots([]); setSlotError(''); setBookingError(''); }}
                     className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]"
                   />
+                  <p id="booking-date-help" className="mt-1.5 text-xs leading-5 text-[#8b777a]">ניתן לבחור תאריך או להשתמש בקיצור למטה.</p>
+                  <div className="mt-2.5 grid grid-cols-3 gap-2">
+                    {dateShortcuts.map(shortcut => (
+                      <button
+                        key={shortcut.date}
+                        type="button"
+                        aria-pressed={selectedDate === shortcut.date}
+                        onClick={() => { setSelectedDate(shortcut.date); setSelectedTime(''); setAvailableSlots([]); setSlotError(''); setBookingError(''); }}
+                        className={`min-h-11 rounded-lg border px-2 py-2 text-xs font-medium ${selectedDate === shortcut.date ? 'border-[#5a2439] bg-[#5a2439] text-white' : 'border-[#e5d5cb] bg-white text-[#684150] hover:bg-[#f8efea]'}`}
+                      >
+                        {shortcut.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {slotsLoading && <p role="status" className="rounded-xl bg-[#f8f0eb] px-4 py-3 text-sm text-[#806d70]">בודקים שעות פנויות...</p>}
@@ -306,7 +453,23 @@ export default function BusinessProfile({ params }) {
                   </div>
                 )}
                 {selectedDate && !slotsLoading && !slotError && availableSlots.length === 0 && (
-                  <p role="status" className="rounded-xl border border-[#eadbd2] bg-[#faf6f2] px-4 py-4 text-center text-sm text-[#755f64]">אין שעות פנויות בתאריך הזה.</p>
+                  <div role="status" className="rounded-xl border border-[#eadbd2] bg-[#faf6f2] px-4 py-4">
+                    <p className="text-center text-sm font-semibold text-[#755f64]">{new Date(`${selectedDate}T12:00:00Z`).getUTCDay() === 6 ? 'העסק סגור בתאריך הזה.' : 'אין שעות פנויות בתאריך הזה.'}</p>
+                    <div className="mt-4 space-y-3 text-right">
+                      <p className="text-xs leading-5 text-[#806d70]">אפשר להשאיר בקשה עבור מועד מתאים. הבקשה אינה קובעת תור.</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <label className="text-xs font-semibold">שם מלא<input required maxLength={80} value={demandName} onChange={event=>setDemandName(event.target.value)} className="mt-1 w-full rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-sm" /></label>
+                        <label className="text-xs font-semibold">טלפון נייד<input required dir="ltr" value={demandPhone} onChange={event=>setDemandPhone(event.target.value)} placeholder="050-0000000" className="mt-1 w-full rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-left text-sm" /></label>
+                        <label className="text-xs font-semibold">טווח שעות - התחלה<input type="time" value={demandStart} onChange={event=>setDemandStart(event.target.value)} className="mt-1 w-full rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-sm" /></label>
+                        <label className="text-xs font-semibold">טווח שעות - סיום<input type="time" value={demandEnd} onChange={event=>setDemandEnd(event.target.value)} className="mt-1 w-full rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-sm" /></label>
+                      </div>
+                      <label className="block text-xs font-semibold">עדיפות תקשורת<select value={demandPreference} onChange={event=>setDemandPreference(event.target.value)} className="mt-1 w-full rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-sm"><option value="whatsapp">WhatsApp</option><option value="phone">טלפון</option><option value="email">אימייל</option></select></label>
+                      <label className="flex items-start gap-2 text-xs leading-5"><input type="checkbox" checked={demandConsent} onChange={event=>setDemandConsent(event.target.checked)} className="mt-0.5" /><span>אני מאשר/ת לעסק ליצור קשר בנושא בקשת ההזמנה. ללא קביעת תור אוטומטית.</span></label>
+                      <label className="flex items-start gap-2 text-xs leading-5"><input type="checkbox" checked={demandOfferConsent} onChange={event=>setDemandOfferConsent(event.target.checked)} className="mt-0.5" /><span>אני מאשר/ת לקבל הצעות זמינות מפורשות עבור תורים מתאימים שהתפנו.</span></label>
+                      {demandMessage && <p role="status" className="text-xs text-[#704454]">{demandMessage}</p>}
+                      <button type="button" onClick={handleDemand} disabled={!demandConsent || isDemoBusiness} className="w-full rounded-lg bg-[#5a2439] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">שליחת בקשת הזמנה</button>
+                    </div>
+                  </div>
                 )}
                 {selectedDate && !slotsLoading && !slotError && availableSlots.length > 0 && (
                   <fieldset>
@@ -336,11 +499,14 @@ export default function BusinessProfile({ params }) {
                         type="text"
                         autoComplete="name"
                         required
+                        disabled={isDemoBusiness}
                         value={customerName}
                         onChange={event => setCustomerName(event.target.value)}
                         className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]"
                         placeholder="השם שלך"
+                        aria-describedby="customer-name-help"
                       />
+                      <p id="customer-name-help" className="mt-1.5 text-xs text-[#8b777a]">השם שיופיע בפרטי התור.</p>
                     </div>
                     <div>
                       <label htmlFor="customer-phone" className="mb-1.5 block text-xs font-semibold text-[#6e595d]">טלפון נייד</label>
@@ -351,20 +517,28 @@ export default function BusinessProfile({ params }) {
                         inputMode="tel"
                         dir="ltr"
                         required
+                        disabled={isDemoBusiness}
                         value={customerPhone}
                         onChange={event => setCustomerPhone(event.target.value)}
                         className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-left text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]"
                         placeholder="050-0000000"
+                        aria-describedby="customer-phone-help"
                       />
+                      <p id="customer-phone-help" className="mt-1.5 text-xs text-[#8b777a]">מספר נייד ישראלי, לדוגמה 050-0000000.</p>
                     </div>
+                    <section aria-label="סיכום התור לפני אישור" className="rounded-xl border border-[#eadbd2] bg-[#faf6f2] p-4">
+                      <p className="text-xs font-semibold text-[#755f64]">סיכום לפני אישור</p>
+                      <p className="mt-2 text-sm font-semibold text-[#4b2733]">{selectedService.name}</p>
+                      <p className="mt-1 text-xs text-[#806c6e]">{selectedDateLabel} · {selectedTime} · {selectedService.duration_minutes} דקות · {formatPrice(selectedService.price)}</p>
+                    </section>
                     <BookingConsent cancellationNoticeHours={business.cancellation_notice_hours} />
                     <button
                       aria-describedby="booking-consent"
                       type="submit"
-                      disabled={bookingLoading || slotsLoading}
-                      className="min-h-12 w-full rounded-xl bg-[#5a2439] px-5 py-3 text-sm font-semibold text-white shadow-[0_9px_20px_rgba(88,35,56,0.16)] transition hover:bg-[#6b2d44] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+                      disabled={isDemoBusiness || bookingLoading || slotsLoading}
+                      className="min-h-12 w-full rounded-xl bg-[#5a2439] px-5 py-3 text-sm font-semibold text-white shadow-[0_9px_20px_rgba(88,35,56,0.16)] transition hover:bg-[#6b2d44] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {bookingLoading ? 'שומרים את התור...' : 'קביעת תור'}
+                      {isDemoBusiness ? 'הזמנות מושבתות בהדגמה' : bookingLoading ? 'שומרים את התור...' : 'קביעת תור'}
                     </button>
                   </div>
                 )}

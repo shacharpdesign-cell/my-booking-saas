@@ -2,6 +2,8 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { queryBookingDatabase } from '../../../lib/bookingDatabase';
 import { getTrustedClientIp } from '../../../lib/trustedClientIp.mjs';
+import { bookingResultStatus } from '../../../lib/bookingResult.mjs';
+import { readMutationJson } from '../../../lib/requestLimits.mjs';
 
 export const runtime = 'nodejs';
 
@@ -20,10 +22,11 @@ export async function POST(request) {
   if (process.env.PILOT_MAINTENANCE_MODE === 'true') {
     return json({ error: 'Booking is temporarily unavailable.' }, 503);
   }
-  let body;
-  try {
-    body = await request.json();
-  } catch {
+  const parsed = await readMutationJson(request);
+  if (parsed.error === 'payload-too-large') return json({ error: 'בקשה גדולה מדי.' }, 413);
+  if (parsed.error) return json({ error: 'Invalid booking request.' }, 400);
+  const body = parsed.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return json({ error: 'Invalid booking request.' }, 400);
   }
 
@@ -96,10 +99,12 @@ export async function POST(request) {
       [slug, serviceId, localDate, localStart, customerName, parsedPhone.number, managementTokenHash],
     );
     const resultCode = result.rows[0]?.result_code || 'INTERNAL_ERROR';
+    const status = bookingResultStatus(resultCode);
+    if (status === 503) console.error('Public booking database returned a service failure');
     return json({
       resultCode,
       ...(resultCode === 'BOOKED' ? { managementToken } : {}),
-    }, resultCode === 'BOOKED' ? 201 : resultCode === 'SLOT_CONFLICT' ? 409 : 400);
+    }, status);
   } catch {
     return json({ error: 'לא ניתן להשלים את ההזמנה כרגע. נסו שוב.' }, 503);
   }

@@ -1,8 +1,6 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
-/node_modules
-/.pnp
+# Dependencies and package artifacts
+node_modules/
+.pnp
 .pnp.*
 .yarn/*
 !.yarn/patches
@@ -10,39 +8,55 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
-/coverage
+# Next.js and build output
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Test and temporary output
+coverage/
 playwright-report/
 test-results/
-/.phase2-test/.work/
+test-results-api/
+**/evidence*.zip
+**/evidence/
+**/.work/
 
-# next.js
-/.next/
-/out/
+# Disposable database test infrastructure
+supabase/.temp/
+.phase2-test/api-e2e/
+.phase2-test/audit-evidence-valid.csv
+.phase2-test/baseline-evidence-valid.csv
+.phase2-test/corrected-metadata-handoff.csv
+.phase2-test/final-metadata-handoff.csv
+.phase2-test/negative-metadata-handoff.csv
+.phase2-test/synthetic-baseline.sql
+.phase2-test/*.log
 
-# production
-/build
-
-# misc
-.DS_Store
+# Environment and credentials
+.env
+.env.*
+!.env.example
+!.env.staging.example
 *.pem
+*.key
+*.p12
+*.pfx
+*.jks
 
-# debug
+# Local IDE and OS artifacts
+.vscode/*.local.json
+.DS_Store
+Thumbs.db
+
+# Debug and package logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
-.env*
-!.env.example
-
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-.vercel
-.env*
+# Hosting and deployment state
+.vercel/

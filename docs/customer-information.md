@@ -14,14 +14,19 @@ unchanged. The form's notes do not modify the enforced cancellation policy.
 
 ## Database deployment
 
-`supabase/migrations/20260930193000_business_customer_information.sql` was applied
-to Production on 2026-09-30 through the Supabase Management API after a rollback-only
-dry run. It has already been applied; do not replay it. This project's existing
-schema was deployed through SQL scripts and has no `supabase_migrations` history
-table. Before adopting `supabase db push`, baseline the existing schema and mark
-this migration as applied. CLI migration-history repair was unavailable because
-the existing `cli_login_postgres` role is intentionally unable to log in; that
-restriction was preserved.
+Repository documentation records that
+`supabase/migrations/20260930193000_business_customer_information.sql` was
+applied to Production on 2026-09-30 through the Supabase Management API after a
+rollback-only dry run. The supplied hosted catalog inventory contains its
+schema markers, but no primary execution receipt was found and the migration
+history table is absent. Treat the deployment as a documented claim, not
+independently verified execution. Preserve the historical SQL and do not replay
+it or create a history row from the documentation or schema fingerprint.
+
+The pilot release uses the isolated forward-only workdir documented in
+[`supabase/audits/PILOT-SCHEMA-BASELINE-RELEASE.md`](../supabase/audits/PILOT-SCHEMA-BASELINE-RELEASE.md).
+It excludes this migration and does not fabricate baseline history. Never run
+`supabase db push` from the repository root while the remote history is absent.
 
 The migration preserves the catalog's restricted `booking_executor` owner and
 existing execute grants. Temporary CREATE/SET privileges are removed in the same

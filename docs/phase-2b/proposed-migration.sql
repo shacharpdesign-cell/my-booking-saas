@@ -1,15 +1,17 @@
--- PHASE 2B PROPOSAL ONLY. DO NOT RUN AGAINST PRODUCTION.
--- Exercised only by the local disposable PostgreSQL 17.6 harness; not applied
--- to Supabase or approved for production.
--- Apply only after Phase 2A has been separately approved, rehearsed, and applied,
--- and after the Next.js trusted booking route is ready for a coordinated cutover.
+-- PHASE 2B DESIGN/TEST PROPOSAL ONLY. DO NOT RUN AGAINST PRODUCTION.
+-- Production already has separately verified Phase 2A/2B roles, RPCs, and
+-- booking constraints. This file is not the source of that deployed state.
+-- Its one-shot preflight intentionally aborts when those Phase 2B objects exist.
+-- Use only for review and the isolated synthetic harness; never replay it.
 -- This file is deliberately outside automatic Supabase migration discovery.
 --
 -- Trust boundary:
 --   anon/authenticated: safe catalog/availability; owner RPCs for authenticated.
 --   booking_api: dedicated server-only LOGIN role for a Next.js Route Handler
---     using a restricted PostgreSQL connection. This role has EXECUTE on only
---     booking_create and no table access. No password is embedded here; an
+--     using a restricted PostgreSQL connection. This role has EXECUTE only on
+--     booking_create, consume_booking_rate_limit,
+--     customer_appointment_management, and customer_cancel_appointment; it has
+--     no table access. No password is embedded here; an
 --     isolated/production operator must provision its credential out-of-band.
 --     The server normalizes raw input with pinned libphonenumber metadata before
 --     invocation. Do not issue credentials to browsers. Do not sign custom JWTs
@@ -49,6 +51,28 @@ DO $phase2b_preflight$
 BEGIN
   IF current_user <> 'postgres' THEN
     RAISE EXCEPTION 'Phase 2B blocked: migration must run as the reviewed postgres owner role';
+  END IF;
+  IF session_user = 'cli_login_postgres' AND (
+    NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_roles
+      WHERE rolname='cli_login_postgres' AND rolcanlogin AND NOT rolsuper
+        AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
+        AND NOT rolbypassrls AND NOT rolinherit
+        AND rolvaliduntil > pg_catalog.clock_timestamp()
+    )
+    OR (SELECT count(*) FROM pg_catalog.pg_auth_members m
+        JOIN pg_catalog.pg_roles member_role ON member_role.oid=m.member
+        JOIN pg_catalog.pg_roles granted_role ON granted_role.oid=m.roleid
+        WHERE member_role.rolname='cli_login_postgres'
+          AND granted_role.rolname='postgres'
+          AND m.set_option AND NOT m.inherit_option AND NOT m.admin_option) <> 1
+    OR (SELECT count(*) FROM pg_catalog.pg_auth_members m
+        JOIN pg_catalog.pg_roles member_role ON member_role.oid=m.member
+        WHERE member_role.rolname='cli_login_postgres') <> 1
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity
+               WHERE usename='cli_login_postgres' AND pid <> pg_catalog.pg_backend_pid())
+  ) THEN
+    RAISE EXCEPTION 'Phase 2B blocked: cli_login_postgres is not the sole verified temporary migration session';
   END IF;
   IF to_regclass('public.profiles') IS NULL
      OR to_regclass('public.services') IS NULL
@@ -95,6 +119,8 @@ BEGIN
   END IF;
   IF to_regnamespace('phase2_private') IS NOT NULL
      OR to_regclass('public.customers') IS NOT NULL
+      OR to_regclass('phase2_private.pilot_control') IS NOT NULL
+      OR to_regclass('phase2_private.booking_rate_limits') IS NOT NULL
     OR to_regprocedure('public.booking_create(text,uuid,date,time without time zone,text,text,text)') IS NOT NULL
      OR to_regprocedure('public.public_available_slots(text,uuid,date)') IS NOT NULL THEN
     RAISE EXCEPTION 'Phase 2B blocked: Phase 2B objects already exist; reconcile drift';
@@ -175,6 +201,9 @@ $phase2b_preflight$;
 -- does not have LOGIN or BYPASSRLS; policies below scope its function table access.
 CREATE ROLE booking_executor
   NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+-- Supabase's managed postgres role is not a superuser; grant SET ROLE only while
+-- transferring SECURITY DEFINER ownership, then revoke it before final audits.
+GRANT booking_executor TO postgres WITH INHERIT FALSE, SET TRUE;
 CREATE ROLE booking_api
   LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
@@ -187,10 +216,129 @@ GRANT UPDATE (cancellation_notice_hours) ON public.profiles TO authenticated;
 CREATE SCHEMA phase2_private AUTHORIZATION postgres;
 REVOKE ALL ON SCHEMA phase2_private FROM PUBLIC, anon, authenticated, booking_api;
 GRANT USAGE ON SCHEMA phase2_private TO booking_executor;
-GRANT USAGE ON SCHEMA public, auth TO booking_executor;
+
+CREATE TABLE phase2_private.pilot_control (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  writes_enabled boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
+);
+INSERT INTO phase2_private.pilot_control (singleton, writes_enabled) VALUES (true, false);
+REVOKE ALL ON TABLE phase2_private.pilot_control
+  FROM PUBLIC, anon, authenticated, authenticator, booking_api, service_role;
+GRANT SELECT ON TABLE phase2_private.pilot_control TO booking_executor;
+
+CREATE FUNCTION phase2_private.pilot_writes_enabled()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT COALESCE((SELECT control.writes_enabled
+                   FROM phase2_private.pilot_control AS control
+                   WHERE control.singleton), false)
+$function$;
+
+CREATE TABLE phase2_private.booking_rate_limits (
+  bucket_hash text PRIMARY KEY CHECK (bucket_hash ~ '^[0-9a-f]{64}$'),
+  window_started_at timestamptz NOT NULL,
+  attempt_count integer NOT NULL CHECK (attempt_count > 0)
+);
+CREATE INDEX booking_rate_limits_window_idx
+  ON phase2_private.booking_rate_limits (window_started_at);
+REVOKE ALL ON TABLE phase2_private.booking_rate_limits
+  FROM PUBLIC, anon, authenticated, authenticator, booking_api, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE phase2_private.booking_rate_limits
+  TO booking_executor;
+
+CREATE TABLE phase2_private.appointment_cancellation_tokens (
+  appointment_id uuid PRIMARY KEY REFERENCES public.appointments(id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
+  expires_at timestamptz NOT NULL
+);
+REVOKE ALL ON TABLE phase2_private.appointment_cancellation_tokens
+  FROM PUBLIC, anon, authenticated, authenticator, booking_api, service_role;
+
+CREATE FUNCTION public.consume_booking_rate_limit(p_bucket_hash text)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_attempt_count integer;
+BEGIN
+  IF NOT phase2_private.pilot_writes_enabled() THEN
+    RETURN 'PILOT_CLOSED';
+  END IF;
+  IF p_bucket_hash IS NULL OR p_bucket_hash !~ '^[0-9a-f]{64}$' THEN
+    RETURN 'RATE_LIMITED';
+  END IF;
+
+  INSERT INTO phase2_private.booking_rate_limits AS bucket
+    (bucket_hash, window_started_at, attempt_count)
+  VALUES (p_bucket_hash, pg_catalog.date_trunc('minute', v_now), 1)
+  ON CONFLICT (bucket_hash) DO UPDATE SET
+    attempt_count = CASE
+      WHEN EXCLUDED.window_started_at > bucket.window_started_at THEN 1
+      ELSE bucket.attempt_count + 1
+    END,
+    window_started_at = CASE
+      WHEN EXCLUDED.window_started_at > bucket.window_started_at THEN EXCLUDED.window_started_at
+      ELSE bucket.window_started_at
+    END
+  RETURNING attempt_count INTO v_attempt_count;
+
+  IF pg_catalog.random() < 0.02 THEN
+    DELETE FROM phase2_private.booking_rate_limits
+    WHERE window_started_at < v_now - interval '10 minutes';
+    DELETE FROM phase2_private.appointment_cancellation_tokens
+    WHERE expires_at <= v_now;
+  END IF;
+
+  IF v_attempt_count > 5 THEN
+    RETURN 'RATE_LIMITED';
+  END IF;
+  RETURN 'ALLOWED';
+END;
+$function$;
+
+CREATE FUNCTION phase2_private.guard_pilot_writes()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+BEGIN
+  IF NOT phase2_private.pilot_writes_enabled() THEN
+    RAISE EXCEPTION USING ERRCODE='55000',
+      MESSAGE='Pilot writes are temporarily disabled';
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END;
+$function$;
+GRANT USAGE ON SCHEMA public TO booking_executor;
 GRANT USAGE ON SCHEMA public TO booking_api;
-GRANT EXECUTE ON FUNCTION auth.uid() TO booking_executor;
 GRANT EXECUTE ON FUNCTION public.phase2a_weekly_hours_valid(jsonb) TO booking_executor;
+
+-- Supabase manages the auth schema ACL. Read the verified JWT subject through
+-- a postgres-owned, narrowly executable wrapper instead of granting the
+-- application executor access to that schema.
+CREATE FUNCTION phase2_private.current_auth_uid()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT auth.uid()
+$function$;
+REVOKE ALL ON FUNCTION phase2_private.current_auth_uid()
+  FROM PUBLIC, anon, authenticated, authenticator, booking_api, service_role;
+GRANT EXECUTE ON FUNCTION phase2_private.current_auth_uid() TO booking_executor;
 
 -- Temporary CREATE is needed to transfer function ownership. It is revoked below.
 GRANT CREATE ON SCHEMA public, phase2_private TO booking_executor;
@@ -294,14 +442,6 @@ CREATE TABLE public.customers (
     UNIQUE (profile_id, id)
 );
 
-CREATE TABLE phase2_private.appointment_cancellation_tokens (
-  appointment_id uuid PRIMARY KEY REFERENCES public.appointments(id) ON DELETE CASCADE,
-  token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'),
-  created_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
-);
-REVOKE ALL ON TABLE phase2_private.appointment_cancellation_tokens
-  FROM PUBLIC, anon, authenticated, authenticator, booking_api, service_role;
-
 -- Historical customer identity and price provenance are unknown. Do not backfill
 -- either from current contact/service data. New booking functions fill both.
 ALTER TABLE public.appointments
@@ -388,7 +528,7 @@ GRANT UPDATE (service_id, start_time, end_time, duration_minutes_snapshot, price
   ON public.appointments TO booking_executor;
 GRANT UPDATE (status, cancelled_at, cancelled_by, cancellation_reason)
   ON public.appointments TO booking_executor;
-GRANT SELECT, INSERT ON TABLE phase2_private.appointment_cancellation_tokens TO booking_executor;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE phase2_private.appointment_cancellation_tokens TO booking_executor;
 
 -- Do not leave the broad Supabase service role as a direct appointment-table
 -- back door after removing the Phase 2A trigger. Trusted booking uses booking_api
@@ -693,6 +833,9 @@ DECLARE
   v_appointment_id uuid;
 BEGIN
   BEGIN
+    IF NOT phase2_private.pilot_writes_enabled() THEN
+      RETURN 'PILOT_CLOSED';
+    END IF;
     IF p_customer_name IS NULL OR pg_catalog.length(pg_catalog.btrim(p_customer_name)) = 0 THEN
       RETURN 'INVALID_CUSTOMER';
     END IF;
@@ -769,8 +912,9 @@ BEGIN
     ) RETURNING id INTO v_appointment_id;
 
     INSERT INTO phase2_private.appointment_cancellation_tokens
-      (appointment_id, token_hash)
-    VALUES (v_appointment_id, p_cancellation_token_hash);
+      (appointment_id, token_hash, expires_at)
+    VALUES (v_appointment_id, p_cancellation_token_hash,
+      v_check.validated_end_at + interval '30 days');
 
     RETURN 'BOOKED';
   EXCEPTION
@@ -794,7 +938,10 @@ RETURNS TABLE(
   service_id uuid,
   service_name text,
   duration_minutes integer,
-  price numeric
+  price numeric,
+  city text,
+  customer_information text,
+  cancellation_notice_hours integer
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -805,8 +952,9 @@ BEGIN
     RETURN;
   END IF;
   RETURN QUERY
-  SELECT p.business_name, p.address, p.gallery_urls,
-         s.id, s.name, s.duration_minutes, s.price
+    SELECT p.business_name, p.address, p.gallery_urls,
+      s.id, s.name, s.duration_minutes, s.price,
+      p.city, p.customer_information, p.cancellation_notice_hours
   FROM public.profiles AS p
   JOIN public.services AS s ON s.profile_id = p.id AND s.is_active
   WHERE p.slug = p_slug
@@ -945,7 +1093,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog
 AS $function$
 DECLARE
-  v_profile_id uuid := auth.uid();
+  v_profile_id uuid := phase2_private.current_auth_uid();
 BEGIN
   IF v_profile_id IS NULL THEN
     RETURN 'UNAUTHORIZED';
@@ -972,9 +1120,12 @@ AS $function$
 DECLARE
   v_profile_id uuid;
   v_current_status text;
-  v_uid uuid := auth.uid();
+  v_uid uuid := phase2_private.current_auth_uid();
 BEGIN
   BEGIN
+    IF NOT phase2_private.pilot_writes_enabled() THEN
+      RETURN 'PILOT_CLOSED';
+    END IF;
     IF v_uid IS NULL OR p_appointment_id IS NULL THEN
       RETURN 'UNAUTHORIZED';
     END IF;
@@ -1014,6 +1165,8 @@ BEGIN
     IF NOT FOUND THEN
       RETURN 'INVALID_STATUS_TRANSITION';
     END IF;
+    DELETE FROM phase2_private.appointment_cancellation_tokens
+    WHERE appointment_id=p_appointment_id;
     RETURN 'UPDATED';
   EXCEPTION
     WHEN exclusion_violation THEN RETURN 'SLOT_CONFLICT';
@@ -1034,7 +1187,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog
 AS $function$
 DECLARE
-  v_uid uuid := auth.uid();
+  v_uid uuid := phase2_private.current_auth_uid();
   v_profile_id uuid;
   v_initial_service_id uuid;
   v_locked_service_count integer := 0;
@@ -1046,6 +1199,9 @@ DECLARE
   v_resolved_start timestamptz;
 BEGIN
   BEGIN
+    IF NOT phase2_private.pilot_writes_enabled() THEN
+      RETURN 'PILOT_CLOSED';
+    END IF;
     IF v_uid IS NULL OR p_appointment_id IS NULL THEN
       RETURN 'UNAUTHORIZED';
     END IF;
@@ -1124,9 +1280,13 @@ BEGIN
     IF NOT FOUND THEN
       RETURN 'INVALID_STATUS_TRANSITION';
     END IF;
+    UPDATE phase2_private.appointment_cancellation_tokens
+    SET expires_at=v_check.validated_end_at + interval '30 days'
+    WHERE appointment_id=p_appointment_id;
     RETURN 'RESCHEDULED';
   EXCEPTION
     WHEN exclusion_violation THEN RETURN 'SLOT_CONFLICT';
+    WHEN deadlock_detected THEN RETURN 'SLOT_CONFLICT';
     WHEN OTHERS THEN RETURN 'INTERNAL_ERROR';
   END;
 END;
@@ -1159,6 +1319,7 @@ AS $function$
   JOIN public.services AS s ON s.id=a.service_id AND s.profile_id=a.profile_id
   WHERE token.token_hash=p_token_hash
     AND p_token_hash ~ '^[0-9a-f]{64}$'
+    AND token.expires_at > pg_catalog.clock_timestamp()
 $function$;
 
 CREATE FUNCTION public.customer_cancel_appointment(
@@ -1178,6 +1339,9 @@ DECLARE
   v_notice_hours integer;
   v_now timestamptz;
 BEGIN
+  IF NOT phase2_private.pilot_writes_enabled() THEN
+    RETURN 'PILOT_CLOSED';
+  END IF;
   IF p_token_hash IS NULL OR p_token_hash !~ '^[0-9a-f]{64}$'
      OR pg_catalog.length(pg_catalog.btrim(COALESCE(p_reason,''))) > 500 THEN
     RETURN 'CANCELLATION_UNAVAILABLE';
@@ -1186,7 +1350,8 @@ BEGIN
   SELECT a.profile_id INTO v_profile_id
   FROM phase2_private.appointment_cancellation_tokens AS token
   JOIN public.appointments AS a ON a.id=token.appointment_id
-  WHERE token.token_hash=p_token_hash;
+  WHERE token.token_hash=p_token_hash
+    AND token.expires_at > pg_catalog.clock_timestamp();
   IF NOT FOUND OR NOT phase2_private.lock_profile_by_id(v_profile_id) THEN
     RETURN 'CANCELLATION_UNAVAILABLE';
   END IF;
@@ -1197,6 +1362,7 @@ BEGIN
   JOIN public.appointments AS a ON a.id=token.appointment_id
   JOIN public.profiles AS p ON p.id=a.profile_id
   WHERE token.token_hash=p_token_hash
+    AND token.expires_at > pg_catalog.clock_timestamp()
     AND a.profile_id=v_profile_id
   FOR UPDATE OF a;
   IF NOT FOUND OR v_status <> 'scheduled' THEN
@@ -1219,6 +1385,8 @@ BEGIN
   IF NOT FOUND THEN
     RETURN 'CANCELLATION_UNAVAILABLE';
   END IF;
+  DELETE FROM phase2_private.appointment_cancellation_tokens
+  WHERE appointment_id=v_appointment_id;
   RETURN 'CANCELLED';
 EXCEPTION WHEN OTHERS THEN
   RETURN 'INTERNAL_ERROR';
@@ -1234,6 +1402,9 @@ ALTER FUNCTION phase2_private.validate_slot(uuid,uuid,timestamptz,uuid)
   OWNER TO booking_executor;
 ALTER FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid,text)
   OWNER TO booking_executor;
+ALTER FUNCTION phase2_private.pilot_writes_enabled() OWNER TO booking_executor;
+ALTER FUNCTION phase2_private.guard_pilot_writes() OWNER TO booking_executor;
+ALTER FUNCTION public.consume_booking_rate_limit(text) OWNER TO booking_executor;
 ALTER FUNCTION public.public_booking_catalog(text) OWNER TO booking_executor;
 ALTER FUNCTION public.public_available_slots(text,uuid,date) OWNER TO booking_executor;
 ALTER FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text,text) OWNER TO booking_executor;
@@ -1245,40 +1416,55 @@ ALTER FUNCTION public.owner_transition_appointment(uuid,text) OWNER TO booking_e
 ALTER FUNCTION public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)
   OWNER TO booking_executor;
 
+-- Lock helpers remain postgres-owned; manage their ACLs as postgres, then
+-- switch to the SECURITY DEFINER owner for its ACLs.
+REVOKE ALL ON FUNCTION phase2_private.lock_profile_by_id(uuid)
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
+REVOKE ALL ON FUNCTION phase2_private.lock_profile_by_slug(text)
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
+REVOKE ALL ON FUNCTION phase2_private.lock_service_rows(uuid,uuid[])
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
+REVOKE ALL ON FUNCTION phase2_private.lock_customer(uuid,text,uuid)
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
+GRANT EXECUTE ON FUNCTION phase2_private.lock_profile_by_id(uuid) TO booking_executor;
+GRANT EXECUTE ON FUNCTION phase2_private.lock_profile_by_slug(text) TO booking_executor;
+GRANT EXECUTE ON FUNCTION phase2_private.lock_service_rows(uuid,uuid[]) TO booking_executor;
+GRANT EXECUTE ON FUNCTION phase2_private.lock_customer(uuid,text,uuid) TO booking_executor;
+REVOKE CREATE ON SCHEMA public, phase2_private FROM booking_executor;
+SET ROLE booking_executor;
+
 -- New functions default to EXECUTE for PUBLIC. Revoke first, then grant each
 -- exact operation to its intended role. Private helper schema remains unexposed.
 REVOKE ALL ON FUNCTION phase2_private.resolve_jerusalem_label(timestamp without time zone)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION phase2_private.resolve_opening_window(uuid,date)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION phase2_private.validate_slot(uuid,uuid,timestamptz,uuid)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid,text)
-  FROM PUBLIC, anon, authenticated, booking_api;
-REVOKE ALL ON FUNCTION phase2_private.lock_profile_by_id(uuid)
-  FROM PUBLIC, anon, authenticated, booking_api;
-REVOKE ALL ON FUNCTION phase2_private.lock_profile_by_slug(text)
-  FROM PUBLIC, anon, authenticated, booking_api;
-REVOKE ALL ON FUNCTION phase2_private.lock_service_rows(uuid,uuid[])
-  FROM PUBLIC, anon, authenticated, booking_api;
-REVOKE ALL ON FUNCTION phase2_private.lock_customer(uuid,text,uuid)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
+REVOKE ALL ON FUNCTION phase2_private.pilot_writes_enabled()
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
+REVOKE ALL ON FUNCTION phase2_private.guard_pilot_writes()
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.public_booking_catalog(text)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.public_available_slots(text,uuid,date)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text,text)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
+REVOKE ALL ON FUNCTION public.consume_booking_rate_limit(text)
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.owner_create_appointment(uuid,date,time without time zone,text,text,text)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.customer_appointment_management(text)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.customer_cancel_appointment(text,text)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.owner_transition_appointment(uuid,text)
-  FROM PUBLIC, anon, authenticated, booking_api;
+  FROM PUBLIC, anon, authenticated, booking_api, service_role;
 REVOKE ALL ON FUNCTION public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)
-  FROM PUBLIC, anon, booking_api;
+  FROM PUBLIC, anon, booking_api, service_role;
 
 GRANT EXECUTE ON FUNCTION phase2_private.resolve_jerusalem_label(timestamp without time zone)
   TO booking_executor;
@@ -1288,13 +1474,12 @@ GRANT EXECUTE ON FUNCTION phase2_private.validate_slot(uuid,uuid,timestamptz,uui
   TO booking_executor;
 GRANT EXECUTE ON FUNCTION phase2_private.create_appointment(uuid,uuid,date,time without time zone,text,text,uuid,text)
   TO booking_executor;
-GRANT EXECUTE ON FUNCTION phase2_private.lock_profile_by_id(uuid) TO booking_executor;
-GRANT EXECUTE ON FUNCTION phase2_private.lock_profile_by_slug(text) TO booking_executor;
-GRANT EXECUTE ON FUNCTION phase2_private.lock_service_rows(uuid,uuid[]) TO booking_executor;
-GRANT EXECUTE ON FUNCTION phase2_private.lock_customer(uuid,text,uuid) TO booking_executor;
+GRANT EXECUTE ON FUNCTION phase2_private.pilot_writes_enabled() TO booking_executor;
+GRANT EXECUTE ON FUNCTION phase2_private.guard_pilot_writes() TO booking_executor, postgres;
 GRANT EXECUTE ON FUNCTION public.public_booking_catalog(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.public_available_slots(text,uuid,date) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.booking_create(text,uuid,date,time without time zone,text,text,text) TO booking_api;
+GRANT EXECUTE ON FUNCTION public.consume_booking_rate_limit(text) TO booking_api;
 GRANT EXECUTE ON FUNCTION public.owner_create_appointment(uuid,date,time without time zone,text,text,text)
   TO authenticated;
 GRANT EXECUTE ON FUNCTION public.customer_appointment_management(text) TO booking_api;
@@ -1303,21 +1488,25 @@ GRANT EXECUTE ON FUNCTION public.owner_transition_appointment(uuid,text) TO auth
 GRANT EXECUTE ON FUNCTION public.owner_reschedule_appointment(uuid,uuid,date,time without time zone)
   TO authenticated;
 
-REVOKE CREATE ON SCHEMA public, phase2_private FROM booking_executor;
+RESET ROLE;
+SET ROLE postgres;
+REVOKE booking_executor FROM postgres;
 
--- Fail closed on effective ACLs for every database role, not merely the
--- Supabase built-ins. The reviewed access allowlist is:
+-- Fail closed on effective ACLs for every application/custom role. The
+-- supabase_ namespace is reserved for Supabase-managed internal roles; those
+-- are a platform trust boundary, but receive a separate no-booking-mutation
+-- audit below. The reviewed application allowlist is:
 --   postgres: migration/table owner administrative authority;
 --   booking_executor: function-owner privileges above, scoped by its RLS policies;
 --   authenticated: owner SELECT only under auth.uid()-scoped RLS;
 --   authenticator: trusted PostgREST gateway, which may assume anon/authenticated
 --     but receives no direct mutation privilege of its own.
--- anon, service_role, booking_api and every other role must have no effective
--- appointment/customer base-table privilege. Unknown roles are not silently
--- altered: the migration aborts and names them for operator review. PostgreSQL's
--- predefined NOLOGIN pg_read_all_data/pg_write_all_data/pg_maintain roles are
--- capability roles rather than principals; any membership path to them is
--- rejected below.
+-- anon, service_role, booking_api and every non-platform role must have no
+-- unexpected effective appointment/customer base-table privilege. Unknown
+-- application/custom roles are not silently altered: the migration aborts and
+-- names them for operator review. PostgreSQL's predefined NOLOGIN
+-- pg_read_all_data/pg_write_all_data/pg_maintain roles remain capability roles;
+-- non-platform membership paths to them are rejected below.
 DO $effective_role_privilege_audit$
 DECLARE
   v_role name;
@@ -1327,8 +1516,9 @@ BEGIN
   FOR v_role IN
     SELECT r.rolname
     FROM pg_catalog.pg_roles AS r
-    WHERE r.rolname NOT IN
-      ('postgres','booking_executor','authenticated','authenticator')
+    WHERE r.rolname NOT IN ('postgres','booking_executor','authenticated','authenticator')
+      AND left(r.rolname, 9) <> 'supabase_'
+      AND NOT r.rolsuper
       AND NOT (r.rolname IN ('pg_read_all_data','pg_write_all_data','pg_maintain')
                AND NOT r.rolcanlogin)
   LOOP
@@ -1341,8 +1531,43 @@ BEGIN
        OR has_any_column_privilege(v_role, 'public.customers',
          'SELECT,INSERT,UPDATE,REFERENCES')
        OR has_table_privilege(v_role, 'phase2_private.appointment_cancellation_tokens',
+         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_table_privilege(v_role, 'phase2_private.booking_rate_limits',
+         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_table_privilege(v_role, 'phase2_private.pilot_control',
          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') THEN
       RAISE EXCEPTION 'Phase 2B blocked: unexpected effective appointment/customer table or column privilege for role %; review grants and memberships, then rerun', v_role;
+    END IF;
+  END LOOP;
+
+  -- Supabase-managed internal roles are a platform trust boundary, but must
+  -- never receive direct/role-inherited booking mutation privileges.
+  FOR v_role IN
+    SELECT r.rolname FROM pg_catalog.pg_roles AS r
+    WHERE left(r.rolname, 9) = 'supabase_' AND NOT r.rolsuper
+  LOOP
+    IF has_table_privilege(v_role,'public.profiles',
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(v_role,'public.profiles','INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(v_role,'public.services',
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(v_role,'public.services','INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(v_role,'public.appointments',
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(v_role,'public.appointments','INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(v_role,'public.customers',
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(v_role,'public.customers','INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(v_role,'phase2_private.appointment_cancellation_tokens',
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(v_role,'phase2_private.appointment_cancellation_tokens','INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(v_role,'phase2_private.booking_rate_limits',
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(v_role,'phase2_private.booking_rate_limits','INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege(v_role,'phase2_private.pilot_control',
+         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_any_column_privilege(v_role,'phase2_private.pilot_control','INSERT,UPDATE,REFERENCES') THEN
+      RAISE EXCEPTION 'Phase 2B blocked: Supabase platform role % has booking mutation privileges', v_role;
     END IF;
   END LOOP;
 
@@ -1386,6 +1611,19 @@ BEGIN
   WHERE member_role.rolname <> 'postgres'
     AND NOT (member_role.rolname='authenticator'
              AND granted_role.rolname IN ('anon','authenticated'))
+    -- The exact authenticated connection was validated in phase2b_preflight;
+    -- do not exempt any other cli_login_postgres session or role path.
+    AND NOT (session_user='cli_login_postgres'
+             AND current_user='postgres'
+             AND member_role.rolname=session_user)
+    AND NOT (
+      left(member_role.rolname, 9) = 'supabase_'
+      AND (
+        left(granted_role.rolname, 9) = 'supabase_'
+        OR left(granted_role.rolname, 3) = 'pg_'
+        OR granted_role.rolname IN ('anon','authenticated','authenticator','service_role')
+      )
+    )
     AND (
       granted_role.rolname IN ('booking_executor','booking_api')
       OR has_table_privilege(granted_role.rolname, 'public.appointments',
@@ -1397,6 +1635,10 @@ BEGIN
       OR has_any_column_privilege(granted_role.rolname, 'public.customers',
          'SELECT,INSERT,UPDATE,REFERENCES')
        OR has_table_privilege(granted_role.rolname, 'phase2_private.appointment_cancellation_tokens',
+         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_table_privilege(granted_role.rolname, 'phase2_private.booking_rate_limits',
+         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+       OR has_table_privilege(granted_role.rolname, 'phase2_private.pilot_control',
          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
     )
   LIMIT 1;
@@ -1413,7 +1655,27 @@ $effective_role_privilege_audit$;
 DROP TRIGGER phase2a_appointment_write_barrier ON public.appointments;
 DROP FUNCTION public.phase2a_block_appointment_writes();
 
+CREATE TRIGGER phase2b_pilot_write_gate_profiles
+  BEFORE INSERT OR UPDATE OR DELETE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION phase2_private.guard_pilot_writes();
+CREATE TRIGGER phase2b_pilot_write_gate_services
+  BEFORE INSERT OR UPDATE OR DELETE ON public.services
+  FOR EACH ROW EXECUTE FUNCTION phase2_private.guard_pilot_writes();
+CREATE TRIGGER phase2b_pilot_write_gate_appointments
+  BEFORE INSERT OR UPDATE OR DELETE ON public.appointments
+  FOR EACH ROW EXECUTE FUNCTION phase2_private.guard_pilot_writes();
+CREATE TRIGGER phase2b_pilot_write_gate_customers
+  BEFORE INSERT OR UPDATE OR DELETE ON public.customers
+  FOR EACH ROW EXECUTE FUNCTION phase2_private.guard_pilot_writes();
+
 DO $phase2b_final_assertions$
+DECLARE
+  v_unexpected_member name;
+  v_granted_role name;
+  v_grantor name;
+  v_inherit_option boolean;
+  v_set_option boolean;
+  v_admin_option boolean;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class
                  WHERE oid='public.customers'::regclass AND relrowsecurity) THEN
@@ -1449,6 +1711,16 @@ BEGIN
      OR has_table_privilege('service_role','phase2_private.appointment_cancellation_tokens','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') THEN
     RAISE EXCEPTION 'Phase 2B final check failed: a gateway/client role can access cancellation token storage';
   END IF;
+  IF has_table_privilege('anon','phase2_private.booking_rate_limits','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('authenticated','phase2_private.booking_rate_limits','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('booking_api','phase2_private.booking_rate_limits','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('service_role','phase2_private.booking_rate_limits','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('anon','phase2_private.pilot_control','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('authenticated','phase2_private.pilot_control','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('booking_api','phase2_private.pilot_control','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_table_privilege('service_role','phase2_private.pilot_control','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') THEN
+    RAISE EXCEPTION 'Phase 2B final check failed: a non-executor role can access pilot/rate-limit state';
+  END IF;
   IF pg_catalog.pg_has_role('anon','booking_executor','MEMBER')
      OR pg_catalog.pg_has_role('authenticated','booking_executor','MEMBER')
      OR pg_catalog.pg_has_role('booking_api','booking_executor','MEMBER')
@@ -1456,17 +1728,53 @@ BEGIN
      OR pg_catalog.pg_has_role('authenticated','booking_api','MEMBER') THEN
     RAISE EXCEPTION 'Phase 2B final check failed: app roles can assume an internal booking role';
   END IF;
-  IF EXISTS (
-    SELECT 1 FROM pg_catalog.pg_auth_members AS m
+  -- Supabase records CREATEROLE's automatic creator membership under
+  -- supabase_admin without SET. The isolated harness runs as a local superuser,
+  -- whose equivalent row is granted by postgres with SET. Allow only these exact
+  -- creator records; the local-superuser form cannot match managed production.
+  SELECT member_role.rolname, granted_role.rolname, grantor_role.rolname,
+         m.inherit_option, m.set_option, m.admin_option
+  INTO v_unexpected_member, v_granted_role, v_grantor,
+       v_inherit_option, v_set_option, v_admin_option
+  FROM pg_catalog.pg_auth_members AS m
     JOIN pg_catalog.pg_roles AS granted_role ON granted_role.oid=m.roleid
-    WHERE granted_role.rolname IN ('booking_executor','booking_api')
-  ) THEN
-    RAISE EXCEPTION 'Phase 2B final check failed: an unexpected role is a member of booking_executor or booking_api';
+    JOIN pg_catalog.pg_roles AS member_role ON member_role.oid=m.member
+    JOIN pg_catalog.pg_roles AS grantor_role ON grantor_role.oid=m.grantor
+  WHERE granted_role.rolname IN ('booking_executor','booking_api')
+    AND NOT (
+      (
+        member_role.rolname='postgres'
+        AND grantor_role.rolname='supabase_admin'
+        AND NOT m.inherit_option AND NOT m.set_option AND m.admin_option
+      )
+      OR (
+        member_role.rolname='postgres'
+        AND grantor_role.rolname='postgres'
+        AND NOT m.inherit_option AND m.set_option AND NOT m.admin_option
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles r
+                    WHERE r.rolname='postgres' AND r.rolsuper)
+      )
+    )
+  LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'Phase 2B final check failed: role % is a member of % (grantor %, inherit %, set %, admin %)',
+      v_unexpected_member, v_granted_role, v_grantor,
+      v_inherit_option, v_set_option, v_admin_option;
   END IF;
     IF has_function_privilege('anon','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE')
       OR has_function_privilege('authenticated','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE')
       OR NOT has_function_privilege('booking_api','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE') THEN
-    RAISE EXCEPTION 'Phase 2B final check failed: booking_create grants are not narrowly scoped';
+      RAISE EXCEPTION 'Phase 2B final check failed: booking_create grants are not narrowly scoped (anon %, authenticated %, booking_api %)',
+        has_function_privilege('anon','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE'),
+        has_function_privilege('authenticated','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE'),
+        has_function_privilege('booking_api','public.booking_create(text,uuid,date,time without time zone,text,text,text)','EXECUTE')
+        USING DETAIL = pg_catalog.format('owner=%s acl=%s',
+          (SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc p
+           JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+           WHERE n.nspname='public' AND p.proname='booking_create'),
+          (SELECT p.proacl::text FROM pg_catalog.pg_proc p
+           JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+           WHERE n.nspname='public' AND p.proname='booking_create'));
   END IF;
   IF NOT has_function_privilege('anon','public.public_booking_catalog(text)','EXECUTE')
      OR NOT has_function_privilege('authenticated','public.public_booking_catalog(text)','EXECUTE')
@@ -1495,9 +1803,29 @@ BEGIN
      OR NOT has_function_privilege('booking_api','public.customer_cancel_appointment(text,text)','EXECUTE') THEN
     RAISE EXCEPTION 'Phase 2B final check failed: customer management RPC grants are not server-only';
   END IF;
+  IF has_function_privilege('anon','public.consume_booking_rate_limit(text)','EXECUTE')
+     OR has_function_privilege('authenticated','public.consume_booking_rate_limit(text)','EXECUTE')
+     OR NOT has_function_privilege('booking_api','public.consume_booking_rate_limit(text)','EXECUTE') THEN
+    RAISE EXCEPTION 'Phase 2B final check failed: booking rate-limit RPC is not server-only';
+  END IF;
   IF has_function_privilege('anon','phase2_private.resolve_jerusalem_label(timestamp without time zone)','EXECUTE')
      OR has_function_privilege('authenticated','phase2_private.resolve_jerusalem_label(timestamp without time zone)','EXECUTE')
-     OR has_function_privilege('booking_api','phase2_private.resolve_jerusalem_label(timestamp without time zone)','EXECUTE') THEN
+     OR has_function_privilege('booking_api','phase2_private.resolve_jerusalem_label(timestamp without time zone)','EXECUTE')
+     OR has_function_privilege('anon','phase2_private.current_auth_uid()','EXECUTE')
+     OR has_function_privilege('authenticated','phase2_private.current_auth_uid()','EXECUTE')
+     OR has_function_privilege('authenticator','phase2_private.current_auth_uid()','EXECUTE')
+     OR has_function_privilege('booking_api','phase2_private.current_auth_uid()','EXECUTE')
+     OR has_function_privilege('service_role','phase2_private.current_auth_uid()','EXECUTE')
+     OR has_schema_privilege('booking_executor','auth','USAGE')
+     OR NOT has_function_privilege('booking_executor','phase2_private.current_auth_uid()','EXECUTE')
+     OR NOT EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_proc AS p
+       WHERE p.oid='phase2_private.current_auth_uid()'::regprocedure
+         AND p.proowner='postgres'::regrole
+         AND p.prosecdef
+         AND p.proconfig @> ARRAY['search_path=pg_catalog']
+     ) THEN
     RAISE EXCEPTION 'Phase 2B final check failed: internal helper execution is exposed';
   END IF;
   IF EXISTS (
@@ -1505,11 +1833,12 @@ BEGIN
     JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
     WHERE ((n.nspname='public' AND p.proname IN
               ('public_booking_catalog','public_available_slots','booking_create',
+                'consume_booking_rate_limit',
                 'owner_create_appointment','owner_transition_appointment','owner_reschedule_appointment',
                 'customer_appointment_management','customer_cancel_appointment'))
-        OR (n.nspname='phase2_private' AND p.proname IN
-              ('resolve_jerusalem_label','resolve_opening_window','validate_slot',
-               'create_appointment')))
+          OR (n.nspname='phase2_private' AND p.proname IN
+            ('resolve_jerusalem_label','resolve_opening_window','validate_slot',
+             'create_appointment','pilot_writes_enabled','guard_pilot_writes')))
       AND pg_catalog.pg_get_userbyid(p.proowner) <> 'booking_executor'
   ) THEN
     RAISE EXCEPTION 'Phase 2B final check failed: a SECURITY DEFINER function owner is unexpected';
@@ -1530,6 +1859,13 @@ BEGIN
                  WHERE conrelid='public.appointments'::regclass
                    AND conname='appointments_no_overlap' AND contype='x') THEN
     RAISE EXCEPTION 'Phase 2B final check failed: Phase 2A exclusion constraint is missing';
+  END IF;
+  IF (SELECT count(*) FROM pg_catalog.pg_trigger
+      WHERE tgname IN ('phase2b_pilot_write_gate_profiles','phase2b_pilot_write_gate_services',
+                       'phase2b_pilot_write_gate_appointments','phase2b_pilot_write_gate_customers')
+        AND NOT tgisinternal) <> 4
+     OR (SELECT writes_enabled FROM phase2_private.pilot_control WHERE singleton) THEN
+    RAISE EXCEPTION 'Phase 2B final check failed: pilot write gate is missing or not closed';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles
              WHERE rolname='booking_executor'

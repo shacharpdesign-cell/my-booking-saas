@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Accessibility from "./ui/Accessibility";
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
   description: "MyBooking — מערכת לניהול העסק והזמנת תורים אונליין.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="he"

@@ -2,6 +2,7 @@ import { createHmac, randomBytes, createHash } from 'node:crypto';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { queryBookingDatabase } from '../../../../lib/bookingDatabase';
 import { getTrustedClientIp } from '../../../../lib/trustedClientIp.mjs';
+import { readMutationJson } from '../../../../lib/requestLimits.mjs';
 
 export const runtime = 'nodejs';
 
@@ -19,10 +20,11 @@ export async function POST(request) {
     return json({ error: 'Registration is temporarily unavailable.' }, 503);
   }
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
+  const parsed = await readMutationJson(request);
+  if (parsed.error === 'payload-too-large') return json({ error: 'בקשה גדולה מדי.' }, 413);
+  if (parsed.error) return json({ error: 'Invalid registration request.' }, 400);
+  const body = parsed.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return json({ error: 'Invalid registration request.' }, 400);
   }
 

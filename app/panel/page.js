@@ -7,7 +7,16 @@ import { useRouter } from 'next/navigation';
 import { getSupabase } from '../../lib/supabase';
 import { getBusinessModule } from '../../lib/businessModules.mjs';
 import BusinessInformationForm from './BusinessInformationForm';
+import SettingsTab from './SettingsTab';
+import AppearanceSettings from './AppearanceSettings';
+import OnboardingWizard from './OnboardingWizard';
+import NotificationCenter from './NotificationCenter';
+import CommunicationSettings from './CommunicationSettings';
+import WaitlistAndReadiness from './WaitlistAndReadiness';
 import TrainerModule from '../ui/TrainerModule';
+import { isSecureStudioLumaDemoOwner } from '../../lib/demoOwnerAuthorization.mjs';
+import { buildBookingWhatsAppMessage, buildWhatsAppUrl, normalizeIsraeliPhone } from '../../lib/whatsapp.mjs';
+import { calculateAnalytics } from '../../lib/smartGrowth.mjs';
 
 const JERUSALEM_TIME_ZONE = 'Asia/Jerusalem';
 
@@ -82,19 +91,36 @@ export default function OwnerPanel() {
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [demoOwner, setDemoOwner] = useState(false);
   const [logoutLoading, setLogoutLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selectedDate, setSelectedDate] = useState(() => jerusalemDateKey(new Date()));
+  const [calendarView, setCalendarView] = useState('day');
   const [activeView, setActiveView] = useState('calendar');
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [attendanceStatuses, setAttendanceStatuses] = useState({});
+  const [dashboardRange, setDashboardRange] = useState('today');
+  const [dashboardCustomFrom, setDashboardCustomFrom] = useState(() => jerusalemDateKey(new Date()));
+  const [dashboardCustomThrough, setDashboardCustomThrough] = useState(() => jerusalemDateKey(new Date()));
+  const [growthRequests, setGrowthRequests] = useState([]);
+  const [growthOpportunities, setGrowthOpportunities] = useState([]);
+  const [growthLoading, setGrowthLoading] = useState(false);
+  const [growthMessage, setGrowthMessage] = useState('');
+  const [whatsappPreview, setWhatsappPreview] = useState({ customerName: '', phone: '', message: '' });
+  const [recommendationActions, setRecommendationActions] = useState([]);
+  const [recommendationNow, setRecommendationNow] = useState(() => new Date().toISOString());
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [linkMessage, setLinkMessage] = useState('');
   const [customerManagementLink, setCustomerManagementLink] = useState('');
   const [managementLinkCopied, setManagementLinkCopied] = useState(false);
   const [cancellationNoticeHours, setCancellationNoticeHours] = useState('24');
+  const [availabilityExceptions, setAvailabilityExceptions] = useState([]);
+  const [forwardFeaturesAvailable, setForwardFeaturesAvailable] = useState(false);
+  const [bookingPolicy, setBookingPolicy] = useState({ leadTimeMinutes: 0, advanceBookingDays: 90, bufferMinutes: 0, rescheduleNoticeHours: 24 });
   const [cancellationSettingsSaving, setCancellationSettingsSaving] = useState(false);
   const [cancellationSettingsMessage, setCancellationSettingsMessage] = useState('');
   const [editingServiceId, setEditingServiceId] = useState(null);
-  const [serviceForm, setServiceForm] = useState({ name: '', duration: '30', price: '' });
+  const [serviceForm, setServiceForm] = useState({ name: '', description: '', duration: '30', price: '', defaultCapacity: '8' });
   const [serviceSaving, setServiceSaving] = useState(false);
   const [serviceMessage, setServiceMessage] = useState('');
   const serviceFormRef = useRef(null);
@@ -152,7 +178,11 @@ export default function OwnerPanel() {
       try {
         const supabase = getSupabase();
         // Validate identity with Auth; never take the business ID from the URL.
-        const { data: { user }, error: authError } = await supabase.auth.getUser();
+        const { data: sessionData } = await supabase.auth.getSession();
+        const accessToken = sessionData.session?.access_token;
+        const { data: { user }, error: authError } = accessToken
+          ? await supabase.auth.getUser(accessToken)
+          : await supabase.auth.getUser();
         if (!isCurrent()) return;
         if (authError || !user) {
           if (!user && (!authError || authError.name === 'AuthSessionMissingError')) {
@@ -162,6 +192,41 @@ export default function OwnerPanel() {
           throw new Error('לא ניתן לאמת את ההתחברות. נסו שוב או התחברו מחדש.');
         }
         ownerId = user.id;
+        if (isSecureStudioLumaDemoOwner(user)) {
+          setDemoOwner(true);
+          setBusiness({
+            id: user.id,
+            business_name: 'Studio Luma',
+            slug: 'studio-luma-demo',
+            address: null,
+            city: 'Tel Aviv',
+            customer_information: 'זהו עסק הדגמה. אין הזמנות אמיתיות או נתוני לקוחות אמיתיים.',
+            weekly_hours: {
+              '0': { is_open: true, start: '09:00', end: '18:00', intervals: [{ start: '09:00', end: '13:00' }, { start: '14:00', end: '18:00' }] },
+              '1': { is_open: true, start: '09:00', end: '18:00' },
+              '2': { is_open: true, start: '09:00', end: '18:00' },
+              '3': { is_open: true, start: '09:00', end: '18:00' },
+              '4': { is_open: true, start: '09:00', end: '18:00' },
+              '5': { is_open: true, start: '09:00', end: '14:00' },
+              '6': { is_open: false, start: '09:00', end: '18:00' },
+            },
+            cancellation_notice_hours: 24,
+            business_type: 'barber',
+          });
+          setServices([
+            { id: 'luma-womens-cut', profile_id: user.id, name: 'תספורת נשים', duration_minutes: 60, price: 180, is_active: true },
+            { id: 'luma-mens-cut', profile_id: user.id, name: 'תספורת גברים', duration_minutes: 30, price: 90, is_active: true },
+            { id: 'luma-blowdry', profile_id: user.id, name: 'פן ועיצוב שיער', duration_minutes: 45, price: 120, is_active: true },
+            { id: 'luma-roots', profile_id: user.id, name: 'צבע שורשים', duration_minutes: 90, price: 260, is_active: true },
+            { id: 'luma-full-color', profile_id: user.id, name: 'צבע מלא', duration_minutes: 120, price: 420, is_active: true },
+            { id: 'luma-repair', profile_id: user.id, name: 'טיפול ושיקום שיער', duration_minutes: 60, price: 220, is_active: true },
+          ]);
+          setAppointments([]);
+          setCustomers([]);
+          setCancellationNoticeHours('24');
+          setLoading(false);
+          return;
+        }
         const { data: profile, error: profileError } = await supabase
           .from('profiles').select('id, business_name, slug, address, city, customer_information, weekly_hours, cancellation_notice_hours, business_type')
           .eq('id', user.id).maybeSingle();
@@ -175,7 +240,7 @@ export default function OwnerPanel() {
         if (businessType === 'trainer') {
           const { data: moduleServices, error: moduleServicesError } = await supabase
             .from('services')
-            .select('id, profile_id, name, duration_minutes, price, is_active')
+            .select('id, profile_id, name, description, duration_minutes, price, default_capacity, is_active')
             .eq('profile_id', user.id)
             .order('name');
           if (!isCurrent()) return;
@@ -194,7 +259,7 @@ export default function OwnerPanel() {
             .select('id, profile_id, service_id, customer_id, customer_name, customer_phone, start_time, end_time, status, cancelled_at, cancelled_by, cancellation_reason')
             .eq('profile_id', user.id).order('start_time', { ascending: true }),
           supabase.from('services')
-            .select('id, profile_id, name, duration_minutes, price, is_active')
+            .select('id, profile_id, name, description, duration_minutes, price, default_capacity, is_active')
             .eq('profile_id', user.id).order('name'),
           supabase.from('customers')
             .select('id, profile_id, name, normalized_phone, created_at')
@@ -226,7 +291,7 @@ export default function OwnerPanel() {
       const supabase = getSupabase();
       subscription = supabase.auth.onAuthStateChange((event, session) => {
         if (!active) return;
-        if (event === 'SIGNED_OUT' || (event !== 'INITIAL_SESSION' && !session)) {
+        if (event === 'SIGNED_OUT') {
           ++request;
           ownerId = null;
           clearData();
@@ -309,9 +374,6 @@ export default function OwnerPanel() {
   const selectedAppointments = appointments.filter(appointment =>
     jerusalemDateKey(new Date(appointment.start_time)) === selectedDate
   );
-  const todayAppointments = appointments.filter(appointment =>
-    jerusalemDateKey(new Date(appointment.start_time)) === todayDate && appointment.status !== 'cancelled'
-  );
   const serviceById = new Map(services.map(service => [service.id, service]));
   const activeServices = services.filter(service => service.is_active);
   const appointmentsByCustomerId = appointments.reduce((groups, appointment) => {
@@ -369,16 +431,137 @@ export default function OwnerPanel() {
   const bookingCustomerReady = bookingCustomerMode === 'existing'
     ? Boolean(bookingSelectedCustomer)
     : Boolean(bookingNewName.trim() && /^\+9725[0-9]{8}$/.test(bookingNewPhone.trim()));
+  useEffect(() => {
+    if (!business?.id) return;
+    let active = true;
+    void (async () => {
+      try {
+        const supabase = getSupabase();
+        const [exceptionsResult, policyResult] = await Promise.all([
+          supabase.from('availability_exceptions').select('*').eq('profile_id', business.id).order('starts_on'),
+          supabase.from('booking_policies').select('*').eq('profile_id', business.id).maybeSingle(),
+        ]);
+        if (!active) return;
+        if (!exceptionsResult.error && !policyResult.error) {
+          setForwardFeaturesAvailable(true);
+          setAvailabilityExceptions(exceptionsResult.data || []);
+          if (policyResult.data) setBookingPolicy({ leadTimeMinutes: policyResult.data.lead_time_minutes, advanceBookingDays: policyResult.data.advance_booking_days, bufferMinutes: policyResult.data.buffer_minutes, rescheduleNoticeHours: policyResult.data.reschedule_notice_hours });
+        } else {
+          setForwardFeaturesAvailable(false);
+        }
+      } catch {}
+    })();
+    return () => { active = false; };
+  }, [business?.id]);
+
+  useEffect(() => {
+    if (!business?.id) return undefined;
+    let active = true;
+    void (async () => {
+      setGrowthLoading(true);
+      try {
+        const supabase = getSupabase();
+        const [requestsResult, opportunitiesResult, actionsResult] = await Promise.all([
+          supabase.rpc('growth_owner_list_requests'),
+          supabase.rpc('growth_owner_list_opportunities'),
+          supabase.rpc('growth_owner_list_actions'),
+        ]);
+        if (!active) return;
+        setRecommendationNow(new Date().toISOString());
+        if (!requestsResult.error) setGrowthRequests(requestsResult.data || []);
+        if (!opportunitiesResult.error) setGrowthOpportunities(opportunitiesResult.data || []);
+        if (!actionsResult.error) setRecommendationActions((actionsResult.data || []).map(action => ({
+          opportunityId: action.opportunity_id,
+          status: action.status,
+          snoozedUntil: action.snoozed_until,
+          updatedAt: action.updated_at,
+        })));
+      } catch {
+        if (active) setGrowthMessage('לא ניתן לטעון נתוני Smart Fill כרגע.');
+      } finally {
+        if (active) setGrowthLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [business?.id, attempt]);
+
   const bookingCustomerName = bookingCustomerMode === 'existing' ? bookingSelectedCustomer?.name : bookingNewName.trim();
   const bookingCustomerPhone = bookingCustomerMode === 'existing' ? bookingSelectedCustomer?.phone : bookingNewPhone.trim();
-  const todayPriceListValue = todayAppointments.reduce((total, appointment) => {
-    if (!['scheduled', 'completed'].includes(appointment.status)) return total;
+  const dashboardRangeKeys = (() => {
+    if (dashboardRange === 'week') return [shiftDateKey(todayDate, -7), todayDate];
+    if (dashboardRange === 'month') {
+      const now = dateKeyAtNoon(todayDate);
+      const first = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+      const last = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,0));
+      return [jerusalemDateKey(first),jerusalemDateKey(last)];
+    }
+    if (dashboardRange === 'previous-month') {
+      const now = dateKeyAtNoon(todayDate);
+      const first = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1));
+      const last = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),0));
+      return [jerusalemDateKey(first),jerusalemDateKey(last)];
+    }
+    if (dashboardRange === 'custom') return [dashboardCustomFrom, dashboardCustomThrough];
+    return [todayDate, todayDate];
+  })();
+  const dashboardAppointments = appointments.filter(appointment => {
+    const date = jerusalemDateKey(new Date(appointment.start_time));
+    return date >= dashboardRangeKeys[0] && date <= dashboardRangeKeys[1];
+  });
+  const dashboardScheduled = dashboardAppointments.filter(appointment => appointment.status === 'scheduled');
+  const dashboardCompleted = dashboardAppointments.filter(appointment => appointment.status === 'completed');
+  const dashboardCancelled = dashboardAppointments.filter(appointment => appointment.status === 'cancelled');
+  const dashboardScheduledValue = dashboardScheduled.reduce((total, appointment) => {
     const price = Number(serviceById.get(appointment.service_id)?.price);
-    return Number.isFinite(price) && price >= 0 ? total + price : total;
+    return total + (Number.isFinite(price) && price >= 0 ? price : 0);
   }, 0);
-  const todayBookedMinutes = todayAppointments.reduce((total, appointment) =>
-    total + (appointmentDuration(appointment) || 0), 0
-  );
+  const dashboardCompletedValue = dashboardCompleted.reduce((total, appointment) => {
+    const price = Number(serviceById.get(appointment.service_id)?.price);
+    return total + (Number.isFinite(price) && price >= 0 ? price : 0);
+  }, 0);
+  const dashboardReturningCustomers = customerSummaries.filter(customer => customer.visits > 1).length;
+  const dashboardNewCustomers = customerSummaries.filter(customer => {
+    const created = jerusalemDateKey(new Date(customer.created_at));
+    return created >= dashboardRangeKeys[0] && created <= dashboardRangeKeys[1];
+  }).length;
+  const smartGrowthAnalytics = calculateAnalytics({
+    appointments,
+    customers: customerSummaries,
+    services,
+    rangeFrom: dashboardRangeKeys[0],
+    rangeThrough: dashboardRangeKeys[1],
+  });
+  async function updateRecommendationAction(recommendation, status) {
+    const snoozedUntil = status === 'snoozed'
+      ? new Date(new Date(recommendationNow).getTime() + 24 * 60 * 60 * 1000).toISOString()
+      : null;
+    try {
+      await getSupabase().rpc('growth_owner_set_action', {
+        p_opportunity_id: recommendation.opportunity_id,
+        p_action_type: status,
+        p_status: status,
+        p_snoozed_until: snoozedUntil,
+      });
+    } catch {}
+    setRecommendationActions((current) => {
+      const opportunityId = recommendation.opportunity_id;
+      const remaining = current.filter((item) => item.opportunityId !== opportunityId);
+      return [...remaining, {
+        opportunityId,
+        status,
+        snoozedUntil,
+        updatedAt: new Date().toISOString(),
+      }];
+    });
+  }
+
+  const dashboardDueCustomers = customerSummaries.filter(customer => {
+    if (!customer.lastAppointment) return false;
+    const lastVisit = new Date(customer.lastAppointment);
+    const dueThreshold = new Date(`${shiftDateKey(todayDate, -45)}T12:00:00Z`);
+    return customer.completed > 0 && !Number.isNaN(lastVisit.getTime())
+      && lastVisit < dueThreshold;
+  }).length;
   const selectedDateLabel = formatJerusalemDate(selectedDate, {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   });
@@ -601,9 +784,94 @@ export default function OwnerPanel() {
     if (index > 0) setBookingStep(bookingSteps[index - 1].id);
   }
 
+  async function generateSmartFill() {
+    setGrowthLoading(true);
+    setGrowthMessage('');
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase.rpc('growth_owner_generate_opportunities', {
+        p_from: dashboardRangeKeys[0], p_through: dashboardRangeKeys[1],
+      });
+      if (error) throw error;
+      const [requestsResult, opportunitiesResult] = await Promise.all([
+        supabase.rpc('growth_owner_list_requests'),
+        supabase.rpc('growth_owner_list_opportunities'),
+      ]);
+      setGrowthRequests(requestsResult.data || []);
+      setGrowthOpportunities(opportunitiesResult.data || []);
+      setGrowthMessage(`זוהו ${Number(data)||0} הזדמנויות חדשות.`);
+    } catch {
+      setGrowthMessage('לא ניתן ליצור המלצות כרגע. בדקו שהבקשות והעותקים זמינים לעסק.');
+    } finally {
+      setGrowthLoading(false);
+    }
+  }
+
+  async function markGrowthEvent(opportunityId, eventType) {
+    try {
+      await getSupabase().rpc('growth_owner_mark_event', { p_opportunity_id: opportunityId, p_event_type: eventType });
+    } catch {}
+  }
+
+  async function prepareWhatsApp(opportunity, customer) {
+    const normalized = normalizeIsraeliPhone(customer?.phone || '');
+    if (!normalized) {
+      setGrowthMessage('אין מספר WhatsApp ישראלי מאומת עבור לקוח/ה זו.');
+      return;
+    }
+    const service = opportunity.service_id ? serviceById.get(opportunity.service_id) : null;
+    const message = buildBookingWhatsAppMessage({
+      businessName: business?.business_name,
+      customerName: customer?.name || '',
+      serviceName: service?.name || '',
+      dateLabel: opportunity.opportunity_date ? formatJerusalemDate(opportunity.opportunity_date, { weekday:'long', day:'numeric', month:'long' }) : '',
+      timeLabel: opportunity.opportunity_start ? String(opportunity.opportunity_start).slice(0,5) : '',
+      bookingUrl: publicBookingUrl(),
+    });
+    setWhatsappPreview({ customerName: customer?.name || '', phone: normalized, message });
+    await markGrowthEvent(opportunity.opportunity_id, 'message_preview_prepared');
+  }
+
+  async function openWhatsAppPreview(opportunity) {
+    const url = buildWhatsAppUrl(whatsappPreview.phone, whatsappPreview.message);
+    if (!url) return;
+    await markGrowthEvent(opportunity.opportunity_id, 'whatsapp_link_opened');
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  async function createOfferLink(opportunity) {
+    try {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const token = Array.from(bytes, byte => byte.toString(16).padStart(2,'0')).join('');
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      const tokenHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
+      const request = growthRequests.find(item => item.status === 'open'
+        && ((opportunity.service_id && item.service_id === opportunity.service_id)
+          || (opportunity.session_id && item.session_id === opportunity.session_id)));
+      if (!request) throw new Error('Consent waitlist request not found');
+      const { data, error } = await getSupabase().rpc('owner_create_availability_offer', {
+        p_waitlist_request_id: request.request_id,
+        p_opportunity_id: opportunity.opportunity_id,
+        p_token_hash: tokenHash,
+        p_service_id: opportunity.service_id || null,
+        p_session_id: opportunity.session_id || null,
+        p_appointment_date: opportunity.opportunity_date || null,
+        p_appointment_start: opportunity.opportunity_start || null,
+        p_appointment_end: opportunity.opportunity_end || null,
+        p_expires_at: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+      });
+      if (error || !data) throw error || new Error('Offer rejected');
+      const offerUrl = `${window.location.origin}/offer/#${token}`;
+      setGrowthMessage(`נוצר קישור הצעה לזמן מוגבל: ${offerUrl}`);
+      await markGrowthEvent(opportunity.opportunity_id, 'booking_link_visited');
+    } catch {
+      setGrowthMessage('לא ניתן ליצור קישור הצעה כרגע.');
+    }
+  }
+
   function resetServiceForm() {
     setEditingServiceId(null);
-    setServiceForm({ name: '', duration: '30', price: '' });
+    setServiceForm({ name: '', description: '', duration: '30', price: '', defaultCapacity: '8' });
     setServiceMessage('');
   }
 
@@ -617,8 +885,10 @@ export default function OwnerPanel() {
     setEditingServiceId(service.id);
     setServiceForm({
       name: service.name || '',
+      description: service.description || '',
       duration: String(service.duration_minutes ?? 30),
       price: String(service.price ?? ''),
+      defaultCapacity: String(service.default_capacity ?? 8),
     });
     setServiceMessage('');
   }
@@ -630,7 +900,10 @@ export default function OwnerPanel() {
     const name = serviceForm.name.trim();
     const duration = Number(serviceForm.duration);
     const price = Number(serviceForm.price);
-    if (!name || !Number.isInteger(duration) || duration <= 0 || !Number.isFinite(price) || price < 0) {
+    const defaultCapacity = Number(serviceForm.defaultCapacity);
+    if (!name || !Number.isInteger(duration) || duration <= 0 || !Number.isFinite(price) || price < 0
+        || (business.business_type === 'trainer' && (!Number.isInteger(defaultCapacity) || defaultCapacity < 2 || defaultCapacity > 200
+          || serviceForm.description.length > 500))) {
       setServiceMessage('בדקו את שם השירות, משך הטיפול והמחיר.');
       return;
     }
@@ -639,14 +912,16 @@ export default function OwnerPanel() {
     setServiceMessage('');
     try {
       const supabase = getSupabase();
-      const values = { name, duration_minutes: duration, price };
+      const values = business.business_type === 'trainer'
+        ? { name, description: serviceForm.description.trim() || null, duration_minutes: duration, price, default_capacity: defaultCapacity }
+        : { name, duration_minutes: duration, price };
       if (editingServiceId) {
         const { data, error: updateError } = await supabase
           .from('services')
           .update(values)
           .eq('id', editingServiceId)
           .eq('profile_id', business.id)
-          .select('id, profile_id, name, duration_minutes, price, is_active')
+          .select('id, profile_id, name, description, duration_minutes, price, default_capacity, is_active')
           .single();
         if (updateError) throw updateError;
         if (!data || data.profile_id !== business.id) throw new Error('לא ניתן לעדכן את השירות.');
@@ -656,7 +931,7 @@ export default function OwnerPanel() {
         const { data, error: insertError } = await supabase
           .from('services')
           .insert({ profile_id: business.id, ...values })
-          .select('id, profile_id, name, duration_minutes, price, is_active')
+          .select('id, profile_id, name, description, duration_minutes, price, default_capacity, is_active')
           .single();
         if (insertError) throw insertError;
         if (!data || data.profile_id !== business.id) throw new Error('לא ניתן להוסיף את השירות.');
@@ -700,6 +975,108 @@ export default function OwnerPanel() {
     }
   }
 
+  async function saveWeeklyHours(weeklyHours) {
+    if (!business) throw new Error('Business is unavailable.');
+    const supabase = getSupabase();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user || user.id !== business.id) {
+      throw new Error('Owner authentication is unavailable.');
+    }
+
+    const { data, error: updateError } = await supabase
+      .from('profiles')
+      .update({ weekly_hours: weeklyHours })
+      .eq('id', user.id)
+      .select('id, weekly_hours')
+      .single();
+    if (updateError || !data || data.id !== user.id) {
+      throw new Error('Owner schedule update was rejected.');
+    }
+    setBusiness(current => current?.id === user.id
+      ? { ...current, weekly_hours: data.weekly_hours }
+      : current);
+  }
+
+  async function saveAvailabilityException(exception) {
+    if (!business) throw new Error('Business unavailable');
+    const supabase = getSupabase();
+    const payload = { profile_id: business.id, ...exception };
+    const { data, error } = await supabase.from('availability_exceptions').insert(payload).select('*').single();
+    if (error) throw error;
+    setAvailabilityExceptions((current) => [data, ...current]);
+  }
+
+  async function deleteAvailabilityException(id) {
+    if (!business) throw new Error('Business unavailable');
+    const supabase = getSupabase();
+    const { error } = await supabase.from('availability_exceptions').delete().eq('id', id).eq('profile_id', business.id);
+    if (error) throw error;
+    setAvailabilityExceptions((current) => current.filter((item) => item.id !== id));
+  }
+
+  async function saveBookingPolicy(policy) {
+    if (!business) throw new Error('Business unavailable');
+    const supabase = getSupabase();
+    const payload = {
+      profile_id: business.id,
+      lead_time_minutes: policy.leadTimeMinutes,
+      advance_booking_days: policy.advanceBookingDays,
+      buffer_minutes: policy.bufferMinutes,
+      reschedule_notice_hours: policy.rescheduleNoticeHours,
+    };
+    const { data, error } = await supabase.from('booking_policies').upsert(payload, { onConflict: 'profile_id' }).select('*').single();
+    if (error) throw error;
+    setBookingPolicy({ leadTimeMinutes:data.lead_time_minutes, advanceBookingDays:data.advance_booking_days, bufferMinutes:data.buffer_minutes, rescheduleNoticeHours:data.reschedule_notice_hours });
+  }
+
+  async function saveAppearance(values) {
+    if (!business) throw new Error('Business unavailable');
+    const supabase = getSupabase();
+    const payload = {
+      profile_id: business.id,
+      draft_template_id: values.draftTemplateId,
+      template_id: values.templateId || values.draftTemplateId,
+      accent_color: values.accentColor,
+      logo_url: values.logoUrl || null,
+      cover_url: values.coverUrl || null,
+      description: values.description || null,
+      published_at: values.published ? new Date().toISOString() : null,
+    };
+    const { error } = await supabase.from('appearance_settings').upsert(payload, { onConflict:'profile_id' });
+    if (error) throw error;
+  }
+
+  async function requestCustomerDataAction(type, details) {
+    if (!business) throw new Error('Business unavailable');
+    const supabase = getSupabase();
+    const { error } = await supabase.from('data_requests').insert({ profile_id:business.id, request_type:type, details });
+    if (error) throw error;
+  }
+
+  async function requestCustomerDataAction(type, details) {
+    if (!business || !forwardFeaturesAvailable) throw new Error('Forward features unavailable');
+    const supabase = getSupabase();
+    const { error } = await supabase.from('data_requests').insert({ profile_id:business.id, request_type:type, details });
+    if (error) throw error;
+  }
+
+  async function saveOnboardingProgress(progress) {
+    if (!business) throw new Error('Business unavailable');
+    const supabase = getSupabase();
+    const payload = {
+      profile_id: business.id,
+      business_type_done: Boolean(progress.business_type_done),
+      business_info_done: Boolean(progress.business_info_done),
+      services_done: Boolean(progress.services_done),
+      hours_done: Boolean(progress.hours_done),
+      cancellation_done: Boolean(progress.cancellation_done),
+      appearance_done: Boolean(progress.appearance_done),
+      completed_at: Object.values(progress).filter(Boolean).length === 6 ? new Date().toISOString() : null,
+    };
+    const { error } = await supabase.from('onboarding_progress').upsert(payload, { onConflict:'profile_id' });
+    if (error) throw error;
+  }
+
   async function toggleServiceActive(service) {
     if (!business || serviceSaving) return;
     setServiceSaving(true);
@@ -710,7 +1087,7 @@ export default function OwnerPanel() {
         .update({ is_active: !service.is_active })
         .eq('id', service.id)
         .eq('profile_id', business.id)
-        .select('id, profile_id, name, duration_minutes, price, is_active')
+        .select('id, profile_id, name, description, duration_minutes, price, default_capacity, is_active')
         .single();
       if (updateError) throw updateError;
       if (!data || data.profile_id !== business.id) throw new Error('לא ניתן לעדכן את השירות.');
@@ -726,6 +1103,21 @@ export default function OwnerPanel() {
       setServiceSaving(false);
     }
   }
+
+  useEffect(() => {
+    if (!business?.id) return;
+    window.queueMicrotask(() => {
+      void getSupabase().rpc('notification_owner_list', { p_event_type:null, p_limit:200 }).then(({ data }) => {
+        const rows = Array.isArray(data) ? data : [];
+        setUnreadNotifications(rows.filter(row => row.is_read === false).length);
+      }).catch(() => setUnreadNotifications(0));
+      void getSupabase().from('attendance_confirmations').select('appointment_id,status,expires_at').then(({ data }) => {
+        const statuses = {};
+        for (const row of data || []) statuses[row.appointment_id] = row.status;
+        setAttendanceStatuses(statuses);
+      }).catch(() => setAttendanceStatuses({}));
+    });
+  }, [business?.id, activeView, attempt]);
 
   async function logout() {
     setLogoutLoading(true);
@@ -746,9 +1138,11 @@ export default function OwnerPanel() {
 
   const navigation = [
     { id: 'calendar', label: 'יומן', glyph: '▦' },
+    { id: 'notifications', label: 'התראות', glyph: '◌' },
     { id: 'customers', label: 'לקוחות', glyph: '◉' },
     { id: 'smart-fill', label: 'Smart Fill', glyph: '✦' },
-    { id: 'services', label: 'שירותים', glyph: '◷' },
+    { id: 'waitlist', label: 'רשימת המתנה', glyph: '◇' },
+    { id: 'services', label: ['beauty','wellness'].includes(business?.business_type) ? 'טיפולים' : 'שירותים', glyph: '◷' },
     { id: 'business', label: 'העסק שלי', glyph: '⌂' },
   ];
   const greetingHour = Number(new Intl.DateTimeFormat('en-GB', {
@@ -813,6 +1207,13 @@ export default function OwnerPanel() {
     <main dir="rtl" className="relative min-h-svh overflow-x-hidden bg-[#f7f2ee] pb-24 text-[#38252b] lg:pb-10">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_5%_0%,rgba(223,197,184,0.35),transparent_34%),radial-gradient(ellipse_at_95%_75%,rgba(225,210,192,0.24),transparent_30%)]" />
       <div className="relative mx-auto max-w-[1440px] px-4 pb-8 pt-5 sm:px-7 sm:pt-8 lg:px-10 lg:pt-10">
+        {demoOwner && (
+          <div role="note" className="mb-5 rounded-xl border border-[#d9c9b4] bg-[#f7efe3] px-4 py-3 text-sm font-medium text-[#5f4a3d]">
+            <span className="ml-2 rounded-md bg-[#5a2439] px-2 py-1 text-xs font-bold text-white">DEMO</span>
+            זהו ממשק עסק הדגמה. אין הזמנות אמיתיות, לקוחות אמיתיים או אפשרות לשמור שינויים.
+          </div>
+        )}
+
         <header className="mb-7 flex items-center justify-between gap-4 sm:mb-9">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <div className="grid size-12 shrink-0 place-items-center rounded-full border border-[#dfcfc5] bg-[#fffdfb] shadow-[0_7px_20px_rgba(66,35,44,0.08)] sm:size-14">
@@ -826,6 +1227,7 @@ export default function OwnerPanel() {
           </div>
 
           <div className="flex shrink-0 items-center gap-3">
+            <button type="button" aria-label="פתיחת מרכז ההתראות" onClick={() => setActiveView('notifications')} className="relative grid size-10 place-items-center rounded-full border border-[#dfcfc5] bg-[#fffdfa] text-lg text-[#6c3b49] shadow-sm" title="מרכז ההתראות">◌{unreadNotifications>0&&<span className="absolute -left-1 -top-1 grid min-h-5 min-w-5 place-items-center rounded-full bg-[#5a2439] px-1 text-[10px] font-bold text-white">{unreadNotifications}</span>}</button>
             <p className="hidden text-left text-xs text-[#7e6b6d] md:block">
               {formatJerusalemDate(todayDate, { weekday: 'long', day: 'numeric', month: 'long' })}
             </p>
@@ -898,16 +1300,29 @@ export default function OwnerPanel() {
             <div className="order-1 min-w-0 lg:order-1">
               {activeView === 'calendar' && (
                 <div className="space-y-6">
-                  <section aria-label="סיכום היום" className="grid grid-cols-2 gap-3 sm:gap-4">
-                    <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 shadow-[0_8px_22px_rgba(75,38,46,0.05)] sm:p-5">
-                      <p className="text-xs font-medium text-[#8b7475]">תורים ביומן היום</p>
-                      <p className="mt-2 text-3xl font-semibold leading-none text-[#562237]">{todayAppointments.length}</p>
-                      <p className="mt-2 text-[11px] text-[#a18d8b]">{todayBookedMinutes ? `${Math.floor(todayBookedMinutes / 60)} ש׳ ${todayBookedMinutes % 60 ? `${todayBookedMinutes % 60} ד׳` : ''} משוריינות` : 'ללא זמן משוריין'}</p>
+                  <section aria-label="סיכום העסק" className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[['today','היום'],['week','שבוע'],['month','חודש'],['previous-month','חודש קודם'],['custom','מותאם']].map(([key,label]) => (
+                        <button key={key} type="button" aria-pressed={dashboardRange===key} onClick={() => setDashboardRange(key)} className={`rounded-lg border px-3 py-2 text-xs ${dashboardRange===key?'border-[#5a2439] bg-[#5a2439] text-white':'border-[#dfcfc5] bg-white text-[#704454]'}`}>{label}</button>
+                      ))}
+                      {dashboardRange==='custom' && <div className="flex gap-2">
+                        <input type="date" aria-label="מתאריך" value={dashboardCustomFrom} onChange={event=>setDashboardCustomFrom(event.target.value)} className="rounded-lg border border-[#dfcfc5] px-2 py-2 text-xs" />
+                        <input type="date" aria-label="עד תאריך" value={dashboardCustomThrough} onChange={event=>setDashboardCustomThrough(event.target.value)} className="rounded-lg border border-[#dfcfc5] px-2 py-2 text-xs" />
+                      </div>}
                     </div>
-                    <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 shadow-[0_8px_22px_rgba(75,38,46,0.05)] sm:p-5">
-                      <p className="text-xs font-medium text-[#8b7475]">שווי לפי מחירון</p>
-                      <p className="mt-2 text-2xl font-semibold leading-none text-[#6a4a3a] sm:text-3xl">{todayAppointments.length ? formatCurrency(todayPriceListValue) : '—'}</p>
-                      <p className="mt-2 text-[11px] text-[#a18d8b]">לפי התעריף הנוכחי, לא גבייה</p>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <button type="button" onClick={() => setSelectedDate(todayDate)} className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 text-right"><p className="text-xs text-[#8b7475]">סה״כ הזמנות</p><p className="mt-2 text-3xl font-semibold text-[#562237]">{dashboardAppointments.length}</p></button>
+                      <button type="button" onClick={() => setActiveView('calendar')} className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 text-right"><p className="text-xs text-[#8b7475]">הושלמו</p><p className="mt-2 text-3xl font-semibold text-[#567052]">{dashboardCompleted.length}</p></button>
+                      <button type="button" onClick={() => setActiveView('smart-fill')} className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 text-right"><p className="text-xs text-[#8b7475]">ביטולים</p><p className="mt-2 text-3xl font-semibold text-[#8a6a66]">{dashboardCancelled.length}</p></button>
+                      <button type="button" onClick={() => setActiveView('customers')} className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 text-right"><p className="text-xs text-[#8b7475]">לקוחות חוזרים</p><p className="mt-2 text-3xl font-semibold text-[#704454]">{dashboardReturningCustomers}</p></button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <div className="rounded-xl border border-[#eadbd2] bg-white p-3"><p className="text-[11px] text-[#8b7475]">אי-הגעה</p><p className="mt-1 text-lg font-semibold">{smartGrowthAnalytics.noShows}</p></div>
+                      <div className="rounded-xl border border-[#eadbd2] bg-white p-3"><p className="text-[11px] text-[#8b7475]">שעה עמוסה</p><p className="mt-1 text-lg font-semibold">{smartGrowthAnalytics.busiestHour ? `${String(smartGrowthAnalytics.busiestHour[0]).padStart(2,'0')}:00` : 'אין נתונים'}</p></div>
+                      <div className="rounded-xl border border-[#eadbd2] bg-white p-3"><p className="text-[11px] text-[#8b7475]">שווי מתוזמן</p><p className="mt-1 text-lg font-semibold text-[#6a4a3a]">{formatCurrency(dashboardScheduledValue)}</p></div>
+                      <div className="rounded-xl border border-[#eadbd2] bg-white p-3"><p className="text-[11px] text-[#8b7475]">שווי שירותים הושלמו</p><p className="mt-1 text-lg font-semibold text-[#567052]">{formatCurrency(dashboardCompletedValue)}</p></div>
+                      <button type="button" onClick={() => setActiveView('customers')} className="rounded-xl border border-[#eadbd2] bg-white p-3 text-right"><p className="text-[11px] text-[#8b7475]">לקוחות חדשים</p><p className="mt-1 text-lg font-semibold">{dashboardNewCustomers}</p></button>
+                      <button type="button" onClick={() => setActiveView('customers')} className="rounded-xl border border-[#eadbd2] bg-white p-3 text-right"><p className="text-[11px] text-[#8b7475]">צפויים לביקור חוזר</p><p className="mt-1 text-lg font-semibold">{dashboardDueCustomers}</p></button>
                     </div>
                   </section>
 
@@ -925,6 +1340,13 @@ export default function OwnerPanel() {
                         <button type="button" aria-label="יום הבא" title="יום הבא" onClick={() => setSelectedDate(date => shiftDateKey(date, 1))} className="grid size-8 place-items-center rounded-full border border-[#e5d5cb] text-base text-[#704454] transition hover:bg-[#f7eeea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867]">‹</button>
                       </div>
                     </div>
+                    <div className="flex items-center justify-between gap-2 px-3 pt-3 sm:px-5">
+                      <span className="text-[10px] font-semibold text-[#987d72]">תצוגת יומן</span>
+                      <div className="flex gap-1">
+                        <button type="button" aria-pressed={calendarView==='day'} onClick={()=>setCalendarView('day')} className={`min-h-10 rounded-lg px-3 text-xs font-semibold ${calendarView==='day'?'bg-[#315145] text-white':'border border-[#dfcfc5] bg-white text-[#315145]'}`}>יום</button>
+                        <button type="button" aria-pressed={calendarView==='week'} onClick={()=>setCalendarView('week')} className={`min-h-10 rounded-lg px-3 text-xs font-semibold ${calendarView==='week'?'bg-[#315145] text-white':'border border-[#dfcfc5] bg-white text-[#315145]'}`}>שבוע</button>
+                      </div>
+                    </div>
                     <div className="flex gap-1 overflow-x-auto px-3 py-3 sm:justify-between sm:px-5" aria-label="בחירת תאריך בשבוע">
                       {weekDays.map(date => {
                         const active = date === selectedDate;
@@ -937,6 +1359,17 @@ export default function OwnerPanel() {
                       })}
                     </div>
                   </section>
+
+                  {calendarView==='week' && <section className="grid gap-2 lg:grid-cols-7">
+                    {weekDays.map(date=>{
+                      const dayAppointments=appointments.filter(appointment=>jerusalemDateKey(new Date(appointment.start_time))===date);
+                      return <button type="button" key={date} onClick={()=>{setSelectedDate(date);setCalendarView('day')}} className={`min-h-32 rounded-xl border p-3 text-right ${date===selectedDate?'border-[#5a2439] bg-[#fbf7f4]':'border-[#eadbd2] bg-[#fffdfa]'}`}>
+                        <p className="text-xs font-bold">{formatJerusalemDate(date,{weekday:'short',day:'numeric',month:'numeric'})}</p>
+                        <p className="mt-2 text-2xl font-semibold">{dayAppointments.length}</p>
+                        <p className="mt-1 text-[10px] text-[#806d70]">תורים</p>
+                      </button>;
+                    })}
+                  </section>}
 
                   <section className="space-y-4">
                     <div className="flex flex-wrap items-end justify-between gap-3 px-1">
@@ -980,7 +1413,11 @@ export default function OwnerPanel() {
                                     {appointment.customer_phone && <p dir="ltr" className="mt-1 text-right text-[11px] text-[#9a8482]">{appointment.customer_phone}</p>}
                                   </div>
                                   <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-medium ${status.className === 'scheduled' ? 'bg-[#f3e8dc] text-[#815d3d]' : status.className === 'completed' ? 'bg-[#edf2e9] text-[#59704c]' : status.className === 'cancelled' ? 'bg-[#f1ece9] text-[#877775]' : status.className === 'no_show' ? 'bg-[#f8e8e5] text-[#985c59]' : 'bg-[#f2eeeb] text-[#776a69]'}`}>
-                                    {status.label}
+                                    {appointment.status === 'scheduled' && attendanceStatuses[appointment.id] === 'confirmed'
+                                      ? 'נוכחות אושרה'
+                                      : appointment.status === 'scheduled' && attendanceStatuses[appointment.id] === 'awaiting_confirmation'
+                                        ? 'ממתין לאישור נוכחות'
+                                        : status.label}
                                   </span>
                                 </div>
                                 {appointment.cancelled_at && (
@@ -1132,6 +1569,13 @@ export default function OwnerPanel() {
                         <span className="shrink-0 rounded-full bg-[#f3e8e1] px-3 py-1.5 text-xs font-semibold text-[#75505a]">{customerSummaries.length} לקוחות</span>
                       </header>
 
+                      {forwardFeaturesAvailable && (
+                        <div className="grid gap-2 rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 sm:grid-cols-[1fr_auto_auto]">
+                          <p className="text-xs leading-6 text-[#806d70]">בקשות נתונים מבוקרות; מחיקה אינה מוחקת תורים היסטוריים באופן אוטומטי.</p>
+                          <button type="button" onClick={() => void requestCustomerDataAction('export', 'Owner requested customer data export')} className="min-h-11 rounded-xl border border-[#d9c8bd] px-3 py-2 text-xs font-bold">בקשת ייצוא</button>
+                          <button type="button" onClick={() => void requestCustomerDataAction('deletion', 'Owner requested customer deletion review')} className="min-h-11 rounded-xl border border-red-200 px-3 py-2 text-xs font-bold text-red-700">בקשת מחיקה</button>
+                        </div>
+                      )}
                       {customerSummaries.length > 0 && (
                         <label className="block">
                           <span className="sr-only">חיפוש לקוח לפי שם או טלפון</span>
@@ -1189,33 +1633,98 @@ export default function OwnerPanel() {
                   <div className="border-b border-[#eee2db] bg-[#f8f0eb] px-5 py-5 sm:px-7">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#9d7d6d]">ממלאים את היומן, לא רק מנהלים אותו</p>
+                        <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#9d7d6d]">ממלאים הזדמנויות אמיתיות</p>
                         <h2 className="text-[25px] font-semibold text-[#4c2031]">Smart Fill</h2>
                       </div>
-                      <span className="rounded-full border border-[#ddc7b8] bg-[#fffdfa] px-3 py-1.5 text-[10px] font-medium text-[#86604f]">תצוגה מקדימה · עדיין לא פעיל</span>
+                      <button type="button" disabled={growthLoading} onClick={generateSmartFill} className="rounded-xl bg-[#5a2439] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">זיהוי הזדמנויות</button>
                     </div>
                   </div>
-                  <div className="space-y-6 p-5 sm:p-7">
-                    <p className="max-w-2xl text-sm leading-7 text-[#725f62]">Smart Fill נועד לעזור לזהות זמן שהתפנה, להציע לקוחות רלוונטיים מתוך היסטוריית העסק, ולהכין הודעה לשיתוף באישור שלך.</p>
+                  <div className="space-y-5 p-5 sm:p-7">
+                    {growthMessage && <p role="status" className="rounded-xl border border-[#d9dfd4] bg-[#f4f8f2] p-3 text-sm text-[#385a49]">{growthMessage}</p>}
                     <div className="grid gap-3 md:grid-cols-3">
-                      {[
-                        ['01', 'זמן שהתפנה', 'זיהוי פתיחה רק לאחר בדיקת זמינות אמיתית'],
-                        ['02', 'לקוחות רלוונטיים', 'התאמה לפי היסטוריית שירות וביקורים'],
-                        ['03', 'הודעה לשיתוף', 'סיוע AI בניסוח, באישור העסק וללא שליחה אוטומטית'],
-                      ].map(([number, title, detail]) => (
-                        <div key={number} className="rounded-xl border border-[#eee1d9] bg-[#fffdfa] p-4">
-                          <span className="text-[10px] font-semibold tracking-[0.12em] text-[#a17e6d]">{number}</span>
-                          <h3 className="mt-3 text-sm font-semibold text-[#573443]">{title}</h3>
-                          <p className="mt-1 text-xs leading-5 text-[#8d7a7b]">{detail}</p>
-                        </div>
-                      ))}
+                      <div className="rounded-xl border border-[#eee1d9] p-4"><p className="text-xs text-[#8b7475]">בקשות שלא מולאו</p><p className="mt-2 text-3xl font-semibold">{growthRequests.filter(request => request.status==='open').length}</p></div>
+                      <div className="rounded-xl border border-[#eee1d9] p-4"><p className="text-xs text-[#8b7475]">המלצות פתוחות</p><p className="mt-2 text-3xl font-semibold">{growthOpportunities.filter(opportunity => opportunity.opportunity_status !== 'dismissed').length}</p></div>
+                      <div className="rounded-xl border border-[#eee1d9] p-4"><p className="text-xs text-[#8b7475]">ערך משוער זמין</p><p className="mt-2 text-2xl font-semibold">{formatCurrency(growthOpportunities.reduce((total, opportunity)=>total+Number(opportunity.estimated_value||0),0))}</p></div>
                     </div>
-                    <div className="rounded-xl border border-[#e9ddd6] bg-[#faf6f2] p-4 text-xs leading-6 text-[#806d70]">
-                      אין כרגע הצעות או לקוחות מדורגים. זיהוי זמינות, דירוג והודעות דורשים מנגנון שרת מאומת שעדיין אינו מחובר. ביטול שמופיע בהיסטוריה אינו מוצג כחלון פנוי.
-                    </div>
-                    <button type="button" disabled className="cursor-not-allowed rounded-xl bg-[#d9c9c1] px-4 py-3 text-sm font-medium text-white" aria-label="Smart Fill עדיין לא זמין">
-                      Find customers · בקרוב
-                    </button>
+                    <section className="space-y-3">
+                      <h3 className="text-sm font-semibold">מפת תפוסה שבועית</h3>
+                      <div className="grid grid-cols-7 gap-2" aria-label="מפת תפוסה שבועית">
+                        {Object.entries(smartGrowthAnalytics.dailyDemand).length === 0
+                          ? ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'].map(day => <div key={day} className="rounded-lg border border-[#eee1d9] bg-[#faf6f2] p-2 text-center text-xs"><p>{day}</p><p className="mt-2 text-[#806d70]">אין נתונים</p></div>)
+                          : ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'].map(day => {
+                              const englishMap = { 'ראשון':'Sun','שני':'Mon','שלישי':'Tue','רביעי':'Wed','חמישי':'Thu','שישי':'Fri','שבת':'Sat' };
+                              const count = smartGrowthAnalytics.dailyDemand[englishMap[day]] || 0;
+                              const intensity = count >= 8 ? 'bg-[#315145] text-white' : count >= 4 ? 'bg-[#d7e2d4] text-[#315145]' : 'bg-[#f4eee7] text-[#806d70]';
+                              return <div key={day} className={`rounded-lg p-2 text-center text-xs ${intensity}`}><p>{day}</p><p className="mt-2 font-bold">{count}</p></div>;
+                            })}
+                      </div>
+                    </section>
+                    <section className="space-y-3">
+                      <h3 className="text-sm font-semibold">הזדמנויות</h3>
+                      {growthLoading ? <p role="status" className="text-sm text-[#806d70]">טוען המלצות...</p> : growthOpportunities.filter(opportunity => {
+                        const action = recommendationActions.find(item => item.opportunityId === opportunity.opportunity_id);
+                        if (!action) return true;
+                        if (action.status === 'dismissed' || action.status === 'completed') return false;
+                        if (action.status === 'snoozed' && action.snoozedUntil && new Date(action.snoozedUntil).getTime() > new Date(recommendationNow).getTime()) return false;
+                        return true;
+                      }).length===0 ? (
+                        <p className="rounded-xl border border-dashed border-[#d9c8bd] p-5 text-sm text-[#806d70]">אין כרגע המלצות. אפשר ליצור הזדמנויות לאחר ביטול או בקשת לקוח שלא מולאה.</p>
+                      ) : growthOpportunities.filter(opportunity => {
+                        const action = recommendationActions.find(item => item.opportunityId === opportunity.opportunity_id);
+                        if (!action) return true;
+                        if (action.status === 'dismissed' || action.status === 'completed') return false;
+                        if (action.status === 'snoozed' && action.snoozedUntil && new Date(action.snoozedUntil).getTime() > new Date(recommendationNow).getTime()) return false;
+                        return true;
+                      }).map(opportunity => {
+                        const service = opportunity.service_id ? serviceById.get(opportunity.service_id) : null;
+                        const eligible = customerSummaries.filter(customer => opportunity.eligible_customer_ids?.includes(customer.id)
+                          || (!opportunity.eligible_customer_ids?.length && customer.services?.includes(service?.name)));
+                        return (
+                          <article key={opportunity.opportunity_id} className="rounded-xl border border-[#e4d8d0] p-4">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <p className="text-xs font-semibold text-[#704454]">{opportunity.opportunity_type==='cancelled_slot'?'מקום שהתפנה':opportunity.opportunity_type==='unmet_demand'?'ביקוש שלא מולא':opportunity.opportunity_type==='low_occupancy'?'אחוזי תפוסה נמוכים':'לקוח חוזר פוטנציאלי'}</p>
+                                <h4 className="mt-1 text-sm font-semibold">{service?.name || 'שירות/כיתה'} · {opportunity.opportunity_date ? formatJerusalemDate(opportunity.opportunity_date,{day:'numeric',month:'long'}) : 'מועד חדש'}</h4>
+                                <p className="mt-1 text-xs leading-5 text-[#806c6e]">{opportunity.explanation}</p>
+                                <p className="mt-1 text-xs text-[#806c6e]">ערך משוער לפי מחירון: {opportunity.estimated_value ? formatCurrency(Number(opportunity.estimated_value)) : 'לא זמין'} · מצב: {opportunity.opportunity_status}</p>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <button type="button" onClick={() => updateRecommendationAction(opportunity,'snoozed')} className="rounded-lg border border-[#cdbdad] px-3 py-2 text-xs font-medium text-[#704454]">דחייה זמנית</button>
+                                <button type="button" onClick={() => updateRecommendationAction(opportunity,'dismissed')} className="rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454]">התעלמות</button>
+                                <button type="button" onClick={() => updateRecommendationAction(opportunity,'completed')} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">סימון כהושלם</button>
+                                <button type="button" onClick={() => createOfferLink(opportunity)} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">יצירת קישור הצעה</button>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {eligible.slice(0,4).map(customer => (
+                                <button key={customer.id} type="button" onClick={()=>prepareWhatsApp(opportunity,customer)} className="rounded-lg bg-[#f5ede7] px-3 py-2 text-xs text-[#704454]">הכנת WhatsApp · {customer.name}</button>
+                              ))}
+                              {eligible.length===0 && <p className="text-xs text-[#806c6e]">אין לקוח היסטורי מתאים ללא נתונים נוספים. יש לבדוק את בקשות הביקוש.</p>}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </section>
+                    <section className="rounded-xl border border-[#e9ddd6] bg-[#faf6f2] p-4">
+                      <h3 className="text-sm font-semibold">היסטוריית פעולות</h3>
+                      {recommendationActions.length === 0 ? <p className="mt-2 text-xs text-[#806d70]">טרם נרשמו פעולות על המלצות.</p> : (
+                        <ul className="mt-2 space-y-2">
+                          {recommendationActions.slice(0,8).map(action => <li key={`${action.opportunityId}-${action.updatedAt}`} className="rounded-lg bg-white px-3 py-2 text-xs"><span className="font-semibold">{action.status==='completed'?'הושלם':action.status==='dismissed'?'הושמט':action.status==='snoozed'?'נדחה זמנית':'פתוח'}</span><span className="mr-2 text-[#806d70]">{action.updatedAt ? formatJerusalemDate(jerusalemDateKey(new Date(action.updatedAt)),{day:'numeric',month:'short'}) : ''}</span></li>)}
+                        </ul>
+                      )}
+                    </section>
+                    {whatsappPreview.message && (
+                      <section className="rounded-xl border border-[#bfd0c2] bg-[#f4f8f2] p-4">
+                        <h3 className="text-sm font-semibold">תצוגת הודעת WhatsApp</h3>
+                        <p className="mt-1 text-xs text-[#687770]">ההודעה נפתחת ידנית בלבד; המערכת אינה מדווחת על משלוח.</p>
+                        <label className="mt-3 block text-xs">הודעה לעריכה<textarea value={whatsappPreview.message} onChange={event=>setWhatsappPreview(current=>({...current,message:event.target.value}))} className="mt-1 min-h-28 w-full rounded-lg border border-[#cbd6cc] bg-white p-3 text-sm" /></label>
+                        {growthOpportunities[0] && <button type="button" onClick={()=>openWhatsAppPreview(growthOpportunities[0])} className="mt-3 rounded-lg bg-[#315145] px-4 py-2.5 text-sm font-semibold text-white">פתיחת WhatsApp ידנית</button>}
+                      </section>
+                    )}
+                    <section className="rounded-xl border border-[#e9ddd6] bg-[#faf6f2] p-4">
+                      <h3 className="text-sm font-semibold">בקשות לקוחות שלא מולאו</h3>
+                      {growthRequests.length===0 ? <p className="mt-2 text-xs text-[#806d70]">אין בקשות שהתקבלו כרגע.</p> : <ul className="mt-2 space-y-2">{growthRequests.slice(0,10).map(request=>(<li key={request.request_id} className="rounded-lg bg-white p-3 text-xs"><p>{request.customer_name} · {request.status}</p><p className="mt-1 text-[#806d70]">העדפה: {request.communication_preference} · תוקף: {formatJerusalemDate(jerusalemDateKey(new Date(request.expires_at)),{day:'numeric',month:'short'})}</p></li>))}</ul>}
+                    </section>
                   </div>
                 </section>
               )}
@@ -1224,35 +1733,49 @@ export default function OwnerPanel() {
                 <section className="space-y-5">
                   <header className="flex flex-wrap items-end justify-between gap-3">
                     <div>
-                      <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">הטיפולים והתמחור שלך</p>
-                      <h2 className="text-[25px] font-semibold text-[#4c2031] sm:text-[28px]">שירותים</h2>
+                      <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">{['beauty','wellness'].includes(business?.business_type) ? 'הטיפולים והתמחור שלך' : 'השירותים והתמחור שלך'}</p>
+                      <h2 className="text-[25px] font-semibold text-[#4c2031] sm:text-[28px]">{['beauty','wellness'].includes(business?.business_type) ? 'טיפולים' : 'שירותים'}</h2>
                     </div>
                     <button type="button" onClick={openNewServiceForm} className="shrink-0 rounded-xl bg-[#5a2439] px-5 py-3 text-sm font-semibold text-white shadow-[0_7px_20px_rgba(90,36,57,0.25)] transition hover:bg-[#6b2d44]">＋ שירות חדש</button>
                   </header>
 
                   <form ref={serviceFormRef} onSubmit={saveService} className="space-y-4 rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-4 shadow-[0_7px_20px_rgba(72,37,47,0.045)] sm:p-5">
                     <div className="flex items-center justify-between gap-3">
-                      <h3 className="text-sm font-semibold text-[#573443]">{editingServiceId ? 'עריכת שירות' : 'הוספת שירות'}</h3>
+                      <div>
+                        <h3 className="text-sm font-semibold text-[#573443]">{editingServiceId ? (['beauty','wellness'].includes(business?.business_type) ? 'עריכת טיפול' : 'עריכת שירות') : (['beauty','wellness'].includes(business?.business_type) ? 'הוספת טיפול' : 'הוספת שירות')}</h3>
+                        <p className="mt-1 text-xs leading-5 text-[#8b777a]">{['beauty','wellness'].includes(business?.business_type) ? 'שם הטיפול, משך הטיפול והמחיר מופיעים בעמוד ההזמנות לאחר שמירה.' : business?.business_type === 'trainer' ? 'שם סוג האימון, תיאור, משך, מחיר וקיבולת ברירת מחדל לניהול סדרות ומפגשים.' : 'שם השירות, משך התור והמחיר מופיעים בעמוד ההזמנות לאחר שמירה.'}</p>
+                      </div>
                       {editingServiceId && <button type="button" onClick={resetServiceForm} className="text-xs text-[#8b6e70] underline underline-offset-4">ביטול עריכה</button>}
                     </div>
                     <div className="grid gap-3 sm:grid-cols-3">
                       <label className="space-y-1.5 sm:col-span-3">
-                        <span className="block text-xs font-medium text-[#6e595d]">שם השירות</span>
-                        <input ref={serviceNameInputRef} required maxLength={80} value={serviceForm.name} onChange={event => setServiceForm(current => ({ ...current, name: event.target.value }))} className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" placeholder="לדוגמה: תספורת ועיצוב" />
+                        <span className="block text-xs font-medium text-[#6e595d]">{['beauty','wellness'].includes(business?.business_type) ? 'שם הטיפול' : 'שם השירות'}</span>
+                        <input ref={serviceNameInputRef} required maxLength={80} value={serviceForm.name} aria-describedby="service-name-help" onChange={event => setServiceForm(current => ({ ...current, name: event.target.value }))} className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" placeholder="לדוגמה: תספורת ועיצוב" />
+                        <span id="service-name-help" className="block text-[11px] text-[#9a8076]">השם הלקוחות יראו בעמוד ההזמנה.</span>
                       </label>
+                      {business?.business_type === 'trainer' && <label className="space-y-1.5 sm:col-span-3">
+                        <span className="block text-xs font-medium text-[#6e595d]">תיאור סוג האימון</span>
+                        <textarea maxLength={500} value={serviceForm.description} onChange={event => setServiceForm(current => ({ ...current, description: event.target.value }))} className="min-h-20 w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" placeholder="לדוגמה: אימון כוח פונקציונלי לכל הרמות" />
+                      </label>}
                       <label className="space-y-1.5">
                         <span className="block text-xs font-medium text-[#6e595d]">משך בדקות</span>
-                        <input required type="number" min="1" step="1" value={serviceForm.duration} onChange={event => setServiceForm(current => ({ ...current, duration: event.target.value }))} className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" />
+                        <input required type="number" inputMode="numeric" min="1" step="1" value={serviceForm.duration} aria-describedby="service-duration-help" onChange={event => setServiceForm(current => ({ ...current, duration: event.target.value }))} className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" />
+                        <span id="service-duration-help" className="block text-[11px] text-[#9a8076]">זמן שירות בדקות.</span>
                       </label>
                       <label className="space-y-1.5">
                         <span className="block text-xs font-medium text-[#6e595d]">מחיר בש״ח</span>
-                        <input required type="number" min="0" step="0.01" value={serviceForm.price} onChange={event => setServiceForm(current => ({ ...current, price: event.target.value }))} className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" placeholder="0" />
+                        <input required type="number" inputMode="decimal" min="0" step="0.01" value={serviceForm.price} aria-describedby="service-price-help" onChange={event => setServiceForm(current => ({ ...current, price: event.target.value }))} className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" placeholder="0" />
+                        <span id="service-price-help" className="block text-[11px] text-[#9a8076]">מחיר בש״ח.</span>
                       </label>
+                      {business?.business_type === 'trainer' && <label className="space-y-1.5">
+                        <span className="block text-xs font-medium text-[#6e595d]">קיבולת ברירת מחדל</span>
+                        <input required type="number" inputMode="numeric" min="2" max="200" step="1" value={serviceForm.defaultCapacity} onChange={event => setServiceForm(current => ({ ...current, defaultCapacity: event.target.value }))} className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]" />
+                      </label>}
                       <div className="flex items-end">
                         <button type="submit" disabled={serviceSaving} className="w-full rounded-xl bg-[#5a2439] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#6b2d44] disabled:cursor-wait disabled:opacity-60">{serviceSaving ? 'שומר...' : editingServiceId ? 'שמירת שינויים' : 'הוספת שירות'}</button>
                       </div>
                     </div>
-                    {serviceMessage && <p role="status" className="text-xs text-[#765d61]">{serviceMessage}</p>}
+                    {serviceMessage && <p role={/עודכן|נוסף/.test(serviceMessage) ? 'status' : 'alert'} className={`rounded-lg px-3 py-2 text-xs ${/עודכן|נוסף/.test(serviceMessage) ? 'bg-[#edf2e9] text-[#48634b]' : 'border border-[#e7c8c3] bg-[#fff5f2] text-[#843e47]'}`}>{serviceMessage}</p>}
                   </form>
 
                   {services.length === 0 ? (
@@ -1277,6 +1800,17 @@ export default function OwnerPanel() {
                 </section>
               )}
 
+              {activeView === 'waitlist' && (
+                <WaitlistAndReadiness onNavigate={(view) => setActiveView(view)} />
+              )}
+
+              {activeView === 'notifications' && (
+                <NotificationCenter onNavigate={(view, reference) => {
+                  setActiveView(view);
+                  if (reference) setSelectedDate(reference);
+                }} />
+              )}
+
               {activeView === 'business' && (
                 <section className="space-y-5">
                   <header>
@@ -1295,6 +1829,10 @@ export default function OwnerPanel() {
                     business={business}
                     onSaved={values => setBusiness(current => current ? { ...current, ...values } : current)}
                   />
+                  {forwardFeaturesAvailable ? <OnboardingWizard saveProgress={saveOnboardingProgress} onNavigate={(view) => setActiveView(view)} /> : <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5 text-xs leading-6 text-[#806d70]">הקמת התהליך המלא עדיין לא זמינה בגרסת Staging זו. הגדרות השעות והשירותים הקיימות נשארות פעילות.</div>}
+                  <SettingsTab weeklyHours={business.weekly_hours} saveWeeklyHours={saveWeeklyHours} availabilityExceptions={availabilityExceptions} saveAvailabilityException={saveAvailabilityException} deleteAvailabilityException={deleteAvailabilityException} bookingPolicy={bookingPolicy} saveBookingPolicy={saveBookingPolicy} />
+                  <CommunicationSettings profileId={business.id} />
+                  {forwardFeaturesAvailable ? <AppearanceSettings businessType={business.business_type} saveAppearance={saveAppearance} /> : <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5 text-xs leading-6 text-[#806d70]">גלריית העיצובים המלאה תופעל לאחר פריסת מיגרציית המוצר המאושרת. עמוד ההזמנות הקיים נשאר ללא שינוי.</div>}
                   <form onSubmit={saveCancellationNotice} className="space-y-4 rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
                     <div>
                       <h3 className="text-sm font-semibold text-[#4c2031]">מדיניות ביטול עצמי</h3>

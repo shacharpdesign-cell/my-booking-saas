@@ -9,6 +9,9 @@ export default function TrainerRegistrationManagement() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [cancelled, setCancelled] = useState(false);
+  const [alternatives, setAlternatives] = useState([]);
+  const [registration, setRegistration] = useState(null);
+  const [targetSessionId, setTargetSessionId] = useState('');
 
   useEffect(() => {
     function readToken() {
@@ -19,6 +22,56 @@ export default function TrainerRegistrationManagement() {
     window.addEventListener('hashchange', readToken);
     return () => window.removeEventListener('hashchange', readToken);
   }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    void (async () => {
+      setError('');
+      try {
+        const response = await fetch('/api/trainer/registration-management', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({ action:'details', token }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'לא ניתן לטעון את ההרשמה.');
+        if (active) {
+          setRegistration(result.registration);
+          setAlternatives(result.alternatives || []);
+        }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'לא ניתן לטעון את ההרשמה.');
+      }
+    })();
+    return () => { active = false; };
+  }, [token]);
+
+  async function rescheduleRegistration(event) {
+    event.preventDefault();
+    if (!token || !targetSessionId || saving) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch('/api/trainer/registration-management', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({ action:'reschedule', token, sessionId:targetSessionId }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.resultCode !== 'RESCHEDULED') throw new Error(result.error || 'לא ניתן לשנות את ההרשמה.');
+      setNotice('ההרשמה הועברה למפגש הנבחר.');
+      setTargetSessionId('');
+      setAlternatives([]);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'לא ניתן לשנות את ההרשמה.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function cancelRegistration(event) {
     event.preventDefault();
@@ -56,6 +109,12 @@ export default function TrainerRegistrationManagement() {
         <p className="mt-3 text-sm leading-6 text-[#64756e]">הקישור אישי וחד־פעמי. לאחר הביטול אי אפשר להשתמש בו שוב.</p>
         {notice && <p role="status" className="mt-5 rounded-md border border-[#bfd0c2] bg-[#f2f7f0] p-3 text-sm text-[#315145]">{notice}</p>}
         {error && <p role="alert" className="mt-5 rounded-md border border-[#dfc0b9] bg-[#fff4f0] p-3 text-sm text-[#7b3540]">{error}</p>}
+        {!notice && token && registration && (
+          <div className="mt-5 grid gap-4 rounded-lg border border-[#d9e0d7] bg-[#f7f9f5] p-4">
+            <div><p className="text-sm font-semibold">הרשמה נוכחית</p><p className="mt-1 text-xs text-[#64756e]">{registration.service_name} · {registration.session_date} · {registration.local_start}</p></div>
+            {alternatives.length > 0 && <form onSubmit={rescheduleRegistration} className="grid gap-2"><label className="text-sm font-medium">מפגש חלופי<select required value={targetSessionId} onChange={event => setTargetSessionId(event.target.value)} className="mt-1 w-full rounded-lg border border-[#d8c8bd] bg-white px-3 py-2 text-sm"><option value="">בחירת מפגש</option>{alternatives.map(session => <option key={session.session_id} value={session.session_id}>{session.session_date} · {session.local_start} · {session.available_seats} מקומות</option>)}</select></label><button type="submit" disabled={saving || !targetSessionId} className="rounded-lg border border-[#9aafa0] px-4 py-2.5 text-sm font-semibold text-[#315145] disabled:opacity-50">שינוי מפגש</button></form>}
+          </div>
+        )}
         {!notice && token && <form onSubmit={cancelRegistration} className="mt-5 space-y-4">
           <label className="block text-sm font-medium">סיבה לביטול (לא חובה)
             <textarea maxLength={500} rows={3} value={reason} onChange={event => setReason(event.target.value)} className="mt-1 w-full rounded-lg border border-[#d8c8bd] bg-white px-3 py-2 text-sm outline-none focus:border-[#7b3b51] focus:ring-2 focus:ring-[#ead8dd]" />

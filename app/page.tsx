@@ -2,12 +2,42 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import type { AuthChangeEvent } from '@supabase/supabase-js';
+import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/supabase';
 import { BUSINESS_TYPES, isBusinessType, type BusinessType } from '../lib/businessModules.mjs';
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'recovery';
 type Message = { type: 'success' | 'error'; text: string } | null;
+
+async function completePendingSignup(user: User, accessTokenOverride?: string) {
+  const pending = user.user_metadata?.booking_signup;
+  if (!pending) return;
+  const accessToken = accessTokenOverride;
+  if (!accessToken) {
+    const supabase = getSupabase();
+    const { data: sessionData } = await supabase.auth.getSession();
+    const sessionToken = sessionData.session?.access_token;
+    if (!sessionToken) throw new Error('ההתחברות אינה פעילה. יש להתחבר שוב.');
+    return completePendingSignup(user, sessionToken);
+  }
+
+  const name = typeof pending.business_name === 'string' ? pending.business_name.trim() : '';
+  const slug = typeof pending.slug === 'string' ? pending.slug : '';
+  const type = pending.business_type;
+  if (!name || name.length > 120 || slug.length > 63
+      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || !isBusinessType(type)) {
+    throw new Error('פרטי פתיחת העסק אינם תקינים. יש לפנות לתמיכה.');
+  }
+
+  const response = await fetch('/api/auth/complete-signup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+    body: JSON.stringify({ bookingSignup: { business_name: name, slug, business_type: type } }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'החשבון נוצר אך פתיחת העסק לא הושלמה.');
+}
 
 export default function Home() {
   const router = useRouter();
@@ -25,11 +55,40 @@ export default function Home() {
 
     try {
       const supabase = getSupabase();
-      const { data } = supabase.auth.onAuthStateChange((event: AuthChangeEvent) => {
+      if (window.location.hash.includes('access_token=')) {
+        const hashParams = new URLSearchParams(window.location.hash.slice(1));
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+        if (accessToken && refreshToken) {
+          void supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }).then(async (result: { data: { session: Session | null }; error: unknown }) => {
+            const { data, error } = result;
+            if (error || !data.session?.user) return;
+            window.history.replaceState(null, '', window.location.pathname);
+            try {
+              await completePendingSignup(data.session.user, data.session.access_token);
+              window.history.replaceState(null, '', window.location.pathname);
+              router.replace('/panel');
+            } catch (profileError) {
+              setMessage({ type: 'error', text: profileError instanceof Error ? profileError.message : 'פתיחת העסק לא הושלמה.' });
+            }
+          });
+        }
+      }
+      const { data } = supabase.auth.onAuthStateChange(async (event: AuthChangeEvent, session: Session | null) => {
         if (event === 'PASSWORD_RECOVERY') {
           setMode('recovery');
           setPassword('');
           setMessage({ type: 'success', text: 'בחרי סיסמה חדשה לחשבון העסק.' });
+          return;
+        }
+        if (event === 'SIGNED_IN' && session?.user && !window.location.hash.includes('access_token=')) {
+          try {
+            await completePendingSignup(session.user, session.access_token);
+          } catch (profileError) {
+            setMessage({ type: 'error', text: profileError instanceof Error ? profileError.message : 'פתיחת העסק לא הושלמה.' });
+            return;
+          }
+          router.replace('/panel');
         }
       });
       unsubscribe = () => data.subscription.unsubscribe();
@@ -38,7 +97,7 @@ export default function Home() {
     }
 
     return unsubscribe;
-  }, []);
+  }, [router]);
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -55,28 +114,48 @@ export default function Home() {
       const supabase = getSupabase();
 
       if (mode === 'login') {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        const loginResponse = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({ email, password }),
+        });
+        const loginResult = await loginResponse.json();
+        if (!loginResponse.ok) throw new Error(loginResult.error || 'התחברות נכשלה. נסי שוב.');
+        const loginSession = await supabase.auth.setSession({ access_token: loginResult.accessToken, refresh_token: loginResult.refreshToken });
+        if (loginSession.error || !loginSession.data.session?.user) {
+          throw new Error('ההתחברות לא נשמרה. יש להתחבר שוב.');
+        }
+        await completePendingSignup(loginSession.data.session.user, loginSession.data.session.access_token);
         setMessage({ type: 'success', text: 'התחברת בהצלחה. מעבירים אותך לניהול העסק...' });
-        window.setTimeout(() => router.push('/panel'), 800);
+        router.replace('/panel');
       } else if (mode === 'signup') {
-        if (!isBusinessType(businessType)) throw new Error('יש לבחור סוג עסק תקין.');
-        const { data, error: authError } = await supabase.auth.signUp({ email, password });
-        if (authError) throw authError;
-        if (!data.user) throw new Error('לא ניתן ליצור את החשבון כרגע. נסי שוב.');
-
-        const cleanSlug = slug.toLowerCase().trim().replace(/\s+/g, '-');
-        const { error: profileError } = await supabase.from('profiles').insert([{
-          id: data.user.id,
-          business_name: businessName.trim(),
-          slug: cleanSlug,
-          business_type: businessType,
-        }]);
-        if (profileError) throw profileError;
-
+        const cleanName = businessName.trim();
+        const cleanSlug = slug.toLowerCase().trim();
+        if (!isBusinessType(businessType) || !cleanName || cleanName.length > 120
+            || cleanSlug.length > 63 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanSlug)) {
+          throw new Error('יש לבדוק את שם העסק, כתובתו וסוג העסק.');
+        }
+        const signupResponse = await fetch('/api/auth/signup', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({
+            email,
+            password,
+            bookingSignup: {
+              business_name: cleanName,
+              slug: cleanSlug,
+              business_type: businessType,
+            },
+          }),
+        });
+        const signupResult = await signupResponse.json();
+        if (!signupResponse.ok) throw new Error(signupResult.error || 'לא ניתן ליצור את החשבון כרגע. נסי שוב.');
+        if (!signupResult.user?.id) throw new Error('לא ניתן ליצור את החשבון כרגע. נסי שוב.');
         setMode('login');
         setPassword('');
-        setMessage({ type: 'success', text: 'העסק נפתח. אפשר להתחבר עם פרטי החשבון שיצרת.' });
+        setMessage({ type: 'success', text: 'יש לאמת את הדוא״ל ולהתחבר כדי להשלים את פתיחת העסק.' });
       } else if (mode === 'forgot') {
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
           redirectTo: `${window.location.origin}/`,
@@ -167,6 +246,7 @@ export default function Home() {
                       id="business-name"
                       autoComplete="organization"
                       required
+                      maxLength={120}
                       value={businessName}
                       onChange={event => setBusinessName(event.target.value)}
                       className="auth-input"
@@ -185,7 +265,9 @@ export default function Home() {
                       className="auth-input"
                     >
                       <option value={BUSINESS_TYPES.BARBER}>מספרה / ברבר</option>
-                      <option value={BUSINESS_TYPES.TRAINER}>אימונים אישיים</option>
+                      <option value={BUSINESS_TYPES.BEAUTY}>יופי וקוסמטיקה</option>
+                      <option value={BUSINESS_TYPES.TRAINER}>סטודיו פיטנס קבוצתי</option>
+                      <option value={BUSINESS_TYPES.WELLNESS}>רפואה משלימה / הוליסטיקה</option>
                     </select>
                   </div>
                   <div>
@@ -194,6 +276,7 @@ export default function Home() {
                       id="business-slug"
                       autoComplete="url"
                       required
+                      maxLength={63}
                       value={slug}
                       onChange={event => setSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
                       className="auth-input text-left"

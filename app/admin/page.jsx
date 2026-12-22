@@ -21,6 +21,12 @@ export default function PlatformAdminPage() {
   const [recoveryInvite, setRecoveryInvite] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [billingOverview, setBillingOverview] = useState({});
+  const [billingBusinesses, setBillingBusinesses] = useState([]);
+  const [billingSearch, setBillingSearch] = useState('');
+  const [billingHealth, setBillingHealth] = useState(null);
+  const [manualPayment, setManualPayment] = useState({ profileId:'', amountMinor:'', period:'', note:'' });
+  const [recordingPayment, setRecordingPayment] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -45,6 +51,17 @@ export default function PlatformAdminPage() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'לא ניתן לטעון את רשימת העסקים.');
         if (active) setBusinesses(result.businesses || []);
+        const billingResponse = await fetch('/api/admin/businesses?action=billing', {
+          headers:{ Authorization:`Bearer ${token}` }, cache:'no-store',
+        });
+        const billingResult = await billingResponse.json();
+        if (billingResponse.ok && active) {
+          setBillingOverview(billingResult.overview || {});
+          setBillingBusinesses(billingResult.businesses || []);
+        }
+        const healthResponse = await fetch('/api/admin/businesses?action=billing-health', { headers:{ Authorization:`Bearer ${token}` }, cache:'no-store' });
+        const healthResult = await healthResponse.json();
+        if (active) setBillingHealth(healthResult);
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'לא ניתן לטעון את רשימת העסקים.');
       } finally {
@@ -119,6 +136,38 @@ export default function PlatformAdminPage() {
     void submitInvitationRequest({ ...form, ownerEmail: recoveryInvite.ownerEmail }, recoveryInvite.ownerUserId);
   }
 
+  async function recordManualPayment(event) {
+    event.preventDefault();
+    if (!accessToken || recordingPayment) return;
+    setRecordingPayment(true);
+    setError('');
+    setMessage('');
+    try {
+      const amountMinor = Number(manualPayment.amountMinor);
+      const response = await fetch('/api/admin/businesses', {
+        method:'POST',
+        headers:{ Authorization:`Bearer ${accessToken}`, 'content-type':'application/json' },
+        cache:'no-store',
+        body:JSON.stringify({
+          action:'manual-payment',
+          profileId:manualPayment.profileId,
+          amountMinor:Number.isSafeInteger(amountMinor) ? amountMinor : -1,
+          currency:'ILS',
+          period:manualPayment.period,
+          note:manualPayment.note,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'לא ניתן לרשום תשלום ידני.');
+      setMessage('תשלום ידני אומת ונרשם עם יומן ביקורת.');
+      setManualPayment({ profileId:'', amountMinor:'', period:'', note:'' });
+    } catch (manualError) {
+      setError(manualError instanceof Error ? manualError.message : 'לא ניתן לרשום תשלום ידני.');
+    } finally {
+      setRecordingPayment(false);
+    }
+  }
+
   async function updateBusinessStatus(business) {
     if (!accessToken || changingBusinessId) return;
     const businessStatus = business.business_status === BUSINESS_STATUSES.ACTIVE
@@ -163,6 +212,34 @@ export default function PlatformAdminPage() {
         {error && <p role="alert" className="mb-5 rounded-lg border border-[#e7c8c3] bg-[#fff5f2] px-4 py-3 text-sm text-[#843e47]">{error}</p>}
         {message && <p role="status" className="mb-5 rounded-lg border border-[#d9e5d8] bg-[#f5f8f2] px-4 py-3 text-sm text-[#48634b]">{message}</p>}
 
+        <section className="mb-7 grid grid-cols-2 gap-3 border-b border-[#e8d8ce] pb-7 md:grid-cols-5" aria-label="חיוב ותשלומים">
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">מנויים פעילים</p><p className="mt-1 text-2xl font-semibold text-[#48634b]">{billingOverview.activeSubscriptions ?? 0}</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">במבחן</p><p className="mt-1 text-2xl font-semibold">{billingOverview.trialSubscriptions ?? 0}</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">ממתינים לתשלום</p><p className="mt-1 text-2xl font-semibold text-[#843e47]">{billingOverview.awaitingPayment ?? 0}</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">תשלומים שנכשלו</p><p className="mt-1 text-2xl font-semibold text-[#843e47]">{billingOverview.failedPayments ?? 0}</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">Morning</p><p className="mt-1 text-sm font-semibold">{billingHealth?.disabled ? 'מנוטרל' : billingHealth?.configured ? 'הוגדר' : 'לא הוגדר'} · {billingHealth?.sandbox ? 'Sandbox' : 'Production'}</p></div>
+        </section>
+
+        <section className="mb-7 grid grid-cols-2 gap-3 border-b border-[#e8d8ce] pb-7 sm:grid-cols-4" aria-label="תקצירי הכנסות">
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">הכנסה חוזרת צפויה לחודש</p><p className="mt-1 text-xl font-semibold">{(billingOverview.expectedMonthlyRecurringRevenueMinor ?? 0)/100} ILS</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">הכנסה מאומתת התקבלה</p><p className="mt-1 text-xl font-semibold text-[#48634b]">{(billingOverview.verifiedReceivedRevenueMinor ?? 0)/100} ILS</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">יתרות פתוחות</p><p className="mt-1 text-xl font-semibold text-[#843e47]">{(billingOverview.outstandingBalancesMinor ?? 0)/100} ILS</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">חיבור Morning</p><p className="mt-1 text-sm font-semibold">{billingHealth?.connected ? 'מחובר' : billingHealth?.configured ? 'הוגדר, לא מאומת' : 'מנוטרל / לא הוגדר'}</p></div>
+        </section>
+
+        <section className="mb-9 border-b border-[#e8d8ce] pb-8" aria-label="מדריך חיוב">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h2 className="mb-1 text-base font-semibold text-[#4c2031]">מדריך חיוב ומנויים</h2><p className="text-xs text-[#806d70]">אין מחירים מסחריים מוגדרים. תשלומים ידניים מאומתים ורשומים ביומן ביקורת בלבד.</p></div><input aria-label="חיפוש עסק לחיוב" value={billingSearch} onChange={event=>setBillingSearch(event.target.value)} className="auth-input w-full max-w-xs" placeholder="חיפוש עסק או כתובת" /></div>
+          <div className="mb-4 overflow-x-auto border-y border-[#e8d8ce]"><table className="w-full min-w-[760px] border-collapse text-right text-sm"><thead><tr className="border-b border-[#e8d8ce] text-xs text-[#806d70]"><th className="px-3 py-3 font-medium">עסק</th><th className="px-3 py-3 font-medium">ענף</th><th className="px-3 py-3 font-medium">מנוי</th><th className="px-3 py-3 font-medium">תשלום</th><th className="px-3 py-3 font-medium">חידוש</th><th className="px-3 py-3 font-medium">סכום חודשי</th></tr></thead><tbody>{billingBusinesses.filter(item=>{const q=billingSearch.trim().toLower();return !q||item.business_name?.toLower().includes(q)||item.slug?.toLower().includes(q)}).map(item=><tr key={item.id} className="border-b border-[#f0e5de]"><td className="px-3 py-3 font-medium">{item.business_name}</td><td className="px-3 py-3">{item.business_type}</td><td className="px-3 py-3">{item.subscription_status}</td><td className="px-3 py-3">{item.provider_subscription_ref?'מורנינג':'ממתין / ידני'}</td><td className="px-3 py-3">{item.next_payment_date||'—'}</td><td className="px-3 py-3">{(item.monthly_amount_minor||0)/100} ILS</td></tr>)}</tbody></table></div>
+          <form onSubmit={recordManualPayment} className="grid gap-3 rounded-lg border border-[#eadbd2] bg-white p-4 sm:grid-cols-2 lg:grid-cols-5"><label className="grid gap-1 text-xs font-semibold">עסק<input required aria-label="מזהה עסק לתשלום ידני" value={manualPayment.profileId} onChange={event=>setManualPayment(current=>({...current,profileId:event.target.value}))} className="auth-input text-left" dir="ltr" /></label><label className="grid gap-1 text-xs font-semibold">סכום בדקו<input required type="number" min="0" step="1" value={manualPayment.amountMinor} onChange={event=>setManualPayment(current=>({...current,amountMinor:event.target.value}))} className="auth-input text-left" dir="ltr" /></label><label className="grid gap-1 text-xs font-semibold">תקופת חיוב<input required pattern="\\d{4}-\\d{2}" placeholder="2026-12" value={manualPayment.period} onChange={event=>setManualPayment(current=>({...current,period:event.target.value}))} className="auth-input text-left" dir="ltr" /></label><label className="grid gap-1 text-xs font-semibold sm:col-span-2">הערה ביקורתית<input required minLength={3} maxLength={1000} value={manualPayment.note} onChange={event=>setManualPayment(current=>({...current,note:event.target.value}))} className="auth-input" /></label><button type="submit" disabled={recordingPayment||loading} className="rounded-lg bg-[#552034] px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{recordingPayment?'רושם...':'רישום תשלום ידני מאומת'}</button></form>
+        </section>
+
+        <section className="mb-7 grid grid-cols-2 gap-3 border-b border-[#e8d8ce] pb-7 sm:grid-cols-4" aria-label="סיכום תפעולי">
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">עסקים</p><p className="mt-1 text-2xl font-semibold text-[#4c2031]">{businesses.length}</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">פעילים</p><p className="mt-1 text-2xl font-semibold text-[#48634b]">{businesses.filter(business => business.business_status === 'active').length}</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">מושהים</p><p className="mt-1 text-2xl font-semibold text-[#843e47]">{businesses.filter(business => business.business_status === 'suspended').length}</p></div>
+          <div className="rounded-lg border border-[#eadbd2] bg-white p-4"><p className="text-xs text-[#806d70]">סוגי ענף</p><p className="mt-1 text-2xl font-semibold text-[#765840]">{new Set(businesses.map(business => business.business_type)).size}</p></div>
+        </section>
+
         <section className="mb-9 border-b border-[#e8d8ce] pb-8">
           <h2 className="mb-4 text-base font-semibold text-[#4c2031]">הזמנת בעל/ת עסק</h2>
           <form onSubmit={submitInvitation} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -190,7 +267,9 @@ export default function PlatformAdminPage() {
                 onChange={event => setForm(current => ({ ...current, businessType: event.target.value }))}
                 className="auth-input">
                 <option value={BUSINESS_TYPES.BARBER}>מספרה / ברבר</option>
-                <option value={BUSINESS_TYPES.TRAINER}>אימונים אישיים</option>
+                <option value={BUSINESS_TYPES.BEAUTY}>יופי וקוסמטיקה</option>
+                <option value={BUSINESS_TYPES.TRAINER}>סטודיו פיטנס קבוצתי</option>
+                <option value={BUSINESS_TYPES.WELLNESS}>רפואה משלימה / הוליסטיקה</option>
               </select>
             </label>
             <label className="grid gap-1.5 text-xs font-semibold text-[#5c454b] sm:col-span-2 lg:col-span-4">
@@ -243,7 +322,7 @@ export default function PlatformAdminPage() {
                     <tr key={business.id} className="border-b border-[#f0e5de] last:border-0">
                       <td className="px-3 py-3 font-medium text-[#4c2031]">{business.business_name}</td>
                       <td className="px-3 py-3 text-[#755f64]" dir="ltr">/{business.slug}</td>
-                      <td className="px-3 py-3 text-[#755f64]">{business.business_type === BUSINESS_TYPES.TRAINER ? 'מאמנים' : 'ברברים'}</td>
+                      <td className="px-3 py-3 text-[#755f64]">{business.business_type === BUSINESS_TYPES.TRAINER ? 'פיטנס קבוצתי' : business.business_type === BUSINESS_TYPES.BEAUTY ? 'יופי וקוסמטיקה' : business.business_type === BUSINESS_TYPES.WELLNESS ? 'רפואה משלימה' : 'ספרות'}</td>
                       <td className="px-3 py-3 text-[#755f64]">{business.business_status === BUSINESS_STATUSES.ACTIVE ? 'פעיל' : 'מושהה'}</td>
                       <td className="px-3 py-3 text-left">
                         <button type="button" disabled={Boolean(changingBusinessId)}
