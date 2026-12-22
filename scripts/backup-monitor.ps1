@@ -7,7 +7,7 @@ $log = Join-Path $LogDirectory 'backup-status.jsonl'
 $started = (Get-Date).ToUniversalTime().ToString('o')
 
 try {
-  $verification = & "$PSScriptRoot\verify-private-backup.ps1"
+  $verification = & "$PSScriptRoot\verify-private-backup.ps1" -ExpectedBranch 'checkpoint/dr-foundation-20261222'
   $record = [ordered]@{
     timestamp=$started
     status='success'
