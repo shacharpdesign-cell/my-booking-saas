@@ -27,7 +27,7 @@ test('beauty and barber demo default to a working day with available times', asy
   await expect(page.getByRole('button', { name: '09:00' }).first()).toBeVisible();
 });
 
-test('standalone notification, attendance and Smart Growth demo journey', async ({ page }) => {
+test('standalone notification, attendance and growth opportunity demo journey', async ({ page }) => {
   await page.goto('/demo?industry=barber&sales=1&view=customer&name=Barber%20Notifications');
   await page.getByRole('button', { name: '09:00' }).first().click();
   await page.getByLabel('שם לקוח דמו').fill('לקוח בדיקת נוכחות');
@@ -59,7 +59,7 @@ test('standalone notification, attendance and Smart Growth demo journey', async 
   await expect(page.getByText('נוכחות אושרה בדמו')).toBeVisible();
 
   await page.goto('/demo?industry=fit&sales=1&view=owner&name=Fitness%20Notifications');
-  await page.getByRole('button', { name:'Smart Growth', exact:true }).click();
+  await page.getByRole('button', { name:'הזדמנויות לצמיחה', exact:true }).click();
   await page.getByRole('button', { name:'אישור בעלים להצעה' }).first().click();
   await page.getByRole('button', { name:'הצגת הודעה ללקוח' }).first().click();
   await page.getByRole('button', { name:'לקוח אישר את ההצעה' }).first().click();
@@ -95,8 +95,8 @@ test('populated owner environments remain isolated and derive visible metrics', 
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
   await page.goto('/demo?industry=barber&sales=1&view=owner&name=Reset%20Isolation');
-  await page.getByRole('button', { name:'איפוס הדגמה' }).click();
-  await expect(page.getByText('Studio Luma', { exact:true }).first()).toBeVisible();
+  await expect(page.getByText(/ניהול Studio Luma/).first()).toBeVisible();
+  await expect(page.getByRole('button', { name:'איפוס הדגמה' })).toHaveCount(0);
 });
 
 test('professional owner management tabs remain usable and isolated', async ({ page }) => {
@@ -113,13 +113,15 @@ test('professional owner management tabs remain usable and isolated', async ({ p
   await page.getByRole('textbox', { name:'חיפוש לקוח' }).fill('תמר');
   await expect(page.getByText(/פרופיל לקוח|לקוח/).first()).toBeVisible();
 
-  await page.getByRole('button', { name:'Smart Growth', exact:true }).click();
+  await page.getByRole('button', { name:'הזדמנויות לצמיחה', exact:true }).click();
   await expect(page.getByRole('button', { name:'אישור בעלים להצעה' }).first()).toBeVisible();
   await page.getByRole('button', { name:'התראות', exact:true }).click();
   await expect(page.getByRole('button', { name:'סימון הכול כנקרא' })).toBeVisible();
 
   await page.setViewportSize({ width:390, height:844 });
   await page.goto('/demo?industry=fit&sales=1&view=owner&name=Forma%20Training');
+  const fitNav = page.locator('details').filter({hasText:'ניווט ניהול'}).first();
+  if (!(await fitNav.evaluate((element)=>element.open))) await fitNav.locator('summary').click();
   await expect(page.getByText(/ניהול Forma Training/)).toBeVisible();
   await page.getByRole('button', { name:'כיתות FIT', exact:true }).click();
   await expect(page.getByText('לוח שיעורים יומי')).toBeVisible();
@@ -127,13 +129,15 @@ test('professional owner management tabs remain usable and isolated', async ({ p
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
   await page.goto('/demo?industry=barber&sales=1&view=owner&name=Atelier%20Reset');
-  await page.getByRole('button', { name:'איפוס הדגמה' }).click();
-  await expect(page.getByText('Studio Luma', { exact:true }).first()).toBeVisible();
+  await expect(page.getByText(/ניהול Studio Luma/).first()).toBeVisible();
+  await expect(page.getByRole('button', { name:'איפוס הדגמה' })).toHaveCount(0);
 });
 
 test('cancelled appointment data matches staged offer and refilled calendar entry', async ({ page }) => {
   await page.setViewportSize({ width:390, height:844 });
   await page.goto('/demo?industry=barber&sales=1&view=owner&name=Exact%20Refill');
+  const fitNav = page.locator('details').filter({hasText:'ניווט ניהול'}).first();
+  if (!(await fitNav.evaluate((element)=>element.open))) await fitNav.locator('summary').click();
   await page.getByRole('button', { name:'יומן', exact:true }).click();
 
   const cancelledDate = await page.getByLabel('תאריך יומן').inputValue();
@@ -147,7 +151,9 @@ test('cancelled appointment data matches staged offer and refilled calendar entr
   expect(cancelledService).not.toBe('');
 
   await scheduledCard.getByRole('button', { name:'ביטול',exact:true }).click();
-  await page.getByRole('button', { name:'Smart Growth', exact:true }).click();
+  const growthNav = page.locator('details').filter({hasText:'ניווט ניהול'}).first();
+  if (!(await growthNav.evaluate((element)=>element.open))) await growthNav.locator('summary').click();
+  await page.getByRole('button', { name:'הזדמנויות לצמיחה', exact:true }).click();
 
   const freedCard = page.getByRole('region', { name:'כרטיס מקום שהתפנה' }).or(page.locator('[aria-label="כרטיס מקום שהתפנה"]')).first();
   await expect(freedCard).toBeVisible();
@@ -165,13 +171,15 @@ test('cancelled appointment data matches staged offer and refilled calendar entr
   await expect(page.getByText(new RegExp(cancelledService))).toBeVisible();
   await page.getByRole('button', { name:'לקוח אישר את ההצעה' }).first().click();
 
+  const refillNav = page.locator('details').filter({hasText:'ניווט ניהול'}).first();
+  if (!(await refillNav.evaluate((element)=>element.open))) await refillNav.locator('summary').click();
   await page.getByRole('button', { name:'יומן', exact:true }).click();
   await expect(page.getByLabel('תאריך יומן')).toHaveValue(cancelledDate);
   const refilledCard = page.locator('article').filter({ hasText:cancelledTime }).filter({ hasText:cancelledService }).first();
   await expect(refilledCard).toBeVisible();
 });
 
-test('sales landing Smart Growth and lead form remain simulated and honest', async ({ page }) => {
+test('sales landing growth opportunity and lead form remain simulated and honest', async ({ page }) => {
   await page.goto('/sales');
   await expect(page.getByText('הדגמה חופשית · ללא חיוב וללא קביעת תור אמיתי')).toHaveCount(4);
   await expect(page.getByRole('link', { name:'ניהול יומן המספרה' })).toBeVisible();
@@ -199,6 +207,26 @@ test('sales landing Smart Growth and lead form remain simulated and honest', asy
     await page.setViewportSize(viewport);
     await page.goto('/sales');
     expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+  }
+});
+
+test('customer date arrows update date and slots across all industries', async ({ page }) => {
+  for (const viewport of [{ width:360,height:800 }, { width:390,height:844 }, { width:430,height:932 }, { width:1440,height:900 }]) {
+    await page.setViewportSize(viewport);
+    for (const industry of ['barber','beauty','wellness','fit']) {
+      await page.goto(`/demo?industry=${industry}&sales=1&view=customer&name=Date%20Navigation`);
+      const dateInput = page.getByLabel('תאריך').first();
+      await expect(dateInput).toBeVisible();
+      const initialDate = await dateInput.inputValue();
+      await page.getByRole('button',{name:'היום הבא',exact:true}).click();
+      const nextDate = await dateInput.inputValue();
+      expect(nextDate).not.toBe(initialDate);
+      await page.getByRole('button',{name:'היום הקודם',exact:true}).click();
+      await expect(dateInput).toHaveValue(initialDate);
+      await dateInput.fill('2020-01-01');
+      await expect(dateInput).toHaveValue(initialDate);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false);
+    }
   }
 });
 

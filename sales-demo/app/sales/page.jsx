@@ -99,7 +99,7 @@ export default function SalesLanding() {
         </div>
       </section>
 
-      <section className={styles.growthSection} aria-label="דגמת Smart Growth">
+      <section className={styles.growthSection} aria-label="דגמת הזדמנויות לצמיחה">
         <div className={styles.growthHeader}>
           <div>
             <p className={styles.eyebrow}>דגמה מבוססת נתונים</p>
@@ -142,7 +142,7 @@ export default function SalesLanding() {
           </article>
           <article className={styles.feature}>
             <h2 className={styles.featureTitle}>לקוחות וצמיחה</h2>
-            <p className={styles.featureText}>היסטוריה, רשימת המתנה והמלצות לפעולה.</p>
+            <p className={styles.featureText}>היסטוריה, רשימת המתנה והזדמנויות לצמיחה.</p>
           </article>
           <article className={styles.feature}>
             <h2 className={styles.featureTitle}>חוויה דיגיטלית לעסק</h2>

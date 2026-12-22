@@ -8,7 +8,7 @@ const TYPE_LABELS = {
   attendance_pending:'נוכחות',
   reschedule:'שינוי מועד',
   waitlist:'רשימת המתנה',
-  smart_growth:'Smart Growth',
+  smart_growth:'הזדמנויות לצמיחה',
   fitness:'פיטנס',
   informational:'עדכון',
 };
@@ -27,6 +27,7 @@ export default function NotificationCenter({ business, setTab, setSelectedDate, 
   const [dateFilter,setDateFilter] = useState('all');
   const [priorityFilter,setPriorityFilter] = useState('all');
   const [search,setSearch] = useState('');
+  const [pushPreviewStatus,setPushPreviewStatus] = useState('');
 
   const notifications = (() => {
     const now = data?.baseDate ? new Date(`${data.baseDate}T12:00:00Z`) : new Date();
@@ -75,6 +76,29 @@ export default function NotificationCenter({ business, setTab, setSelectedDate, 
       ...businessCopy,
       syntheticData:{...businessCopy.syntheticData,notifications:(businessCopy.syntheticData.notifications||[]).map((item)=>item.id===id?{...item,read:true}:item)},
     }));
+  }
+
+  function previewSyntheticPush() {
+    const createdAt = new Date().toISOString();
+    onUpdateSynthetic((businessCopy)=>({
+      ...businessCopy,
+      syntheticData:{
+        ...businessCopy.syntheticData,
+        notifications:[{
+          id:`push-preview-${Date.now()}`,
+          businessId:business?.id,
+          type:'new_booking',
+          title:'התראת דמו: הזמנה חדשה',
+          detail:'אירוע סימולציה בלבד - לא נשלחה הודעת Push אמיתית.',
+          createdAt,
+          date:businessCopy.syntheticData?.baseDate,
+          read:false,
+          actionStatus:'open',
+          priority:'normal',
+        },...(businessCopy.syntheticData.notifications||[])],
+      },
+    }));
+    setPushPreviewStatus('תצוגת Push הדמו נוספה למרכז ההתראות בלבד.');
   }
 
   function markAllRead() {
@@ -136,8 +160,13 @@ export default function NotificationCenter({ business, setTab, setSelectedDate, 
           <h3 className="text-lg font-black text-[#4c2031]">מרכז התראות</h3>
           <p className="mt-1 text-xs text-[#755f64]">אירועים עסקיים מהיומן ומהרשימות</p>
         </div>
-        <button type="button" onClick={markAllRead} className="min-h-11 rounded-lg border border-[#dfcfc5] bg-white px-3 text-xs font-bold text-[#603143]">סימון הכול כנקרא</button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={previewSyntheticPush} className="min-h-11 rounded-lg border border-[#9ab0a0] bg-[#f7faf5] px-3 text-xs font-bold text-[#315145]">תצוגת Push דמו</button>
+          <button type="button" onClick={markAllRead} className="min-h-11 rounded-lg border border-[#dfcfc5] bg-white px-3 text-xs font-bold text-[#603143]">סימון הכול כנקרא</button>
+        </div>
       </div>
+
+      {pushPreviewStatus&&<p role="status" className="rounded-lg border border-[#cad8c6] bg-[#f7faf5] px-3 py-2 text-xs text-[#48634b]">{pushPreviewStatus}</p>}
 
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-lg border border-[#eadbd2] bg-[#fffdfa] p-3"><p className="text-[11px] text-[#755f64]">לא נקראו</p><p className="mt-1 text-xl font-black">{unreadCount}</p></div>

@@ -7,7 +7,7 @@ const TABS = [
   ['dashboard','סקירה'],
   ['calendar','יומן'],
   ['customers','לקוחות'],
-  ['growth','Smart Growth'],
+  ['growth','הזדמנויות לצמיחה'],
   ['notifications','התראות'],
   ['fitness','כיתות FIT'],
   ['services','שירותים וזמינות'],
@@ -64,7 +64,6 @@ export default function OwnerManagement({
   onCancelAppointment,
   onRescheduleAppointment,
   onAttendance,
-  onOpenCustomerView,
   onEditServices,
   stateAppointments,
 }) {
@@ -177,7 +176,7 @@ export default function OwnerManagement({
     syntheticData:{
       ...businessCopy.syntheticData,
       recommendations:businessCopy.syntheticData.recommendations.map((item)=>item.id===recommendation.id?{...item,status,actionHistory:[...(item.actionHistory||[]),status==='completed'?'הושלם':status==='snoozed'?'השהה':status==='dismissed'?'נדחה':'נפתח']}:item),
-      actionHistory:[`Smart Growth: ${recommendation.title} - ${status}`,...businessCopy.syntheticData.actionHistory].slice(0,20),
+      actionHistory:[`הזדמנות לצמיחה: ${recommendation.title} - ${status}`,...businessCopy.syntheticData.actionHistory].slice(0,20),
     },
   }));
 
@@ -209,14 +208,22 @@ export default function OwnerManagement({
           <p className="text-xs font-bold text-[#987a64]">ניהול {business?.name || ''}</p>
           <h2 className="mt-1 text-xl font-black text-[#4c2031]">מרכז הבעלים</h2>
         </div>
-        <button type="button" onClick={onOpenCustomerView} className="min-h-11 rounded-xl border border-[#d6c2b4] bg-white px-4 py-2 text-sm font-bold text-[#603143]">פתיחת עמוד לקוח</button>
       </div>
 
-      <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="ניווט ניהול">
+      <nav className="hidden gap-2 overflow-x-auto pb-1 sm:flex" aria-label="ניווט ניהול">
         {TABS.filter(([key])=>key!=='fitness'||industry==='fit').map(([key,label])=>(
           <button key={key} type="button" onClick={()=>setTab(key)} className={`min-h-11 shrink-0 rounded-lg px-3 py-2 text-sm font-bold ${tab===key?'bg-[#5a2439] text-white':'border border-[#dfcfc5] bg-white text-[#603143]'}`} aria-pressed={tab===key}>{label}</button>
         ))}
       </nav>
+      <details className="rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-2 sm:hidden">
+        <summary className="flex min-h-11 cursor-pointer items-center justify-between px-3 text-sm font-bold text-[#603143]">
+          <span>ניווט ניהול</span>
+          <span>{TABS.find(([key])=>key===tab)?.[1]||'סקירה'}</span>
+        </summary>
+        <div className="grid grid-cols-2 gap-2 p-1 pt-2">
+          {TABS.filter(([key])=>key!=='fitness'||industry==='fit').map(([key,label])=><button key={key} type="button" onClick={()=>setTab(key)} className={`min-h-11 rounded-lg px-3 text-xs font-bold ${tab===key?'bg-[#5a2439] text-white':'border border-[#eadbd2] bg-white text-[#603143]'}`} aria-pressed={tab===key}>{label}</button>)}
+        </div>
+      </details>
 
       {tab==='dashboard'&&(
         <div className="space-y-4">

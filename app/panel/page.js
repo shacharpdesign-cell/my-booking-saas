@@ -1123,6 +1123,23 @@ export default function OwnerPanel() {
     setLogoutLoading(true);
     setError('');
     try {
+      const { data: sessionData } = await getSupabase().auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (accessToken && 'serviceWorker' in navigator) {
+        try {
+          const registration = await navigator.serviceWorker.ready;
+          const pushSubscription = await registration.pushManager.getSubscription();
+          if (pushSubscription) {
+            await fetch('/api/push/session-cleanup', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ endpoint: pushSubscription.endpoint }),
+              cache: 'no-store',
+            }).catch(() => {});
+            await pushSubscription.unsubscribe();
+          }
+        } catch {}
+      }
       const { error: logoutError } = await getSupabase().auth.signOut();
       if (logoutError) throw logoutError;
       setBusiness(null);

@@ -2,6 +2,7 @@ import { queryBookingDatabase } from '../../../../lib/bookingDatabase';
 import { readMutationJson } from '../../../../lib/requestLimits.mjs';
 import { SimulatedWhatsAppProvider, applyJobRetry } from '../../../../lib/notificationAutomation.mjs';
 import { MetaWhatsAppCloudAdapter } from '../../../../lib/metaWhatsAppProvider.mjs';
+import { sendWebPush } from '../../../../lib/webPush.mjs';
 
 export const runtime = 'nodejs';
 
@@ -46,6 +47,15 @@ export async function POST(request) {
       );
       const detail=details.rows[0]||{};
       const wantsMeta=detail.channel==='whatsapp'||job.payload?.channel==='whatsapp'||detail.payload?.channel==='whatsapp';
+      const wantsPush=detail.channel==='push'||job.payload?.channel==='push'||detail.payload?.channel==='push';
+      if(wantsPush && (process.env.PILOT_MAINTENANCE_MODE === 'true' || process.env.WEB_PUSH_EXTERNAL_DELIVERY_ENABLED !== 'true')) {
+        await queryBookingDatabase(
+          `UPDATE public.notification_jobs SET status='skipped',claimed_at=NULL,claimed_by=NULL,last_error='WEB_PUSH_EXTERNAL_DELIVERY_DISABLED',updated_at=clock_timestamp() WHERE id=$1`,
+          [job.job_id]
+        );
+        processed.push({jobId:job.job_id,state:'skipped'});
+        continue;
+      }
       if(wantsMeta&&!metaEnabled){
         await queryBookingDatabase(
           `UPDATE public.notification_jobs SET status='skipped',claimed_at=NULL,claimed_by=NULL,last_error='META_REAL_DELIVERY_DISABLED',updated_at=clock_timestamp() WHERE id=$1`,
@@ -56,6 +66,48 @@ export async function POST(request) {
       }
 
       let result;
+      if(wantsPush){
+        const subscriptions=await queryBookingDatabase(
+          `SELECT id,endpoint,p256dh,auth FROM public.owner_push_subscriptions
+           WHERE profile_id=$1 AND status='active' LIMIT 50`,
+          [detail.profile_id]
+        );
+        let sentCount=0;
+        for(const subscription of subscriptions.rows){
+          const pushResult=await sendWebPush({endpoint:subscription.endpoint,keys:{p256dh:subscription.p256dh,auth:subscription.auth}},{
+            title:String(detail.payload?.title||'MyBooking'),
+            body:String(detail.payload?.body||detail.payload?.message||'התראה חדשה'),
+            tag:String(job.deduplication_key||'mybooking'),
+            url:String(detail.payload?.url||'/panel'),
+          });
+          await queryBookingDatabase(
+            `INSERT INTO public.push_delivery_attempts(profile_id,subscription_id,notification_job_id,payload_hash,status,attempt_count,status_code,last_error)
+             VALUES($1,$2,$3,$4,$5,1,$6,$7)`,
+            [detail.profile_id,subscription.id,job.job_id,job.deduplication_key,pushResult.status,pushResult.statusCode||null,pushResult.error||null]
+          );
+          if(pushResult.status==='expired'){
+            await queryBookingDatabase(
+              `UPDATE public.owner_push_subscriptions SET status='expired',updated_at=clock_timestamp() WHERE id=$1`,
+              [subscription.id]
+            );
+          }
+          if(pushResult.status==='sent') sentCount+=1;
+        }
+        if(sentCount>0){
+          await queryBookingDatabase(
+            `UPDATE public.notification_jobs SET status='sent',provider='web_push',attempt_count=attempt_count+1,claimed_at=NULL,claimed_by=NULL,updated_at=clock_timestamp() WHERE id=$1`,
+            [job.job_id]
+          );
+          processed.push({jobId:job.job_id,state:'sent'});
+        }else{
+          await queryBookingDatabase(
+            `UPDATE public.notification_jobs SET status='failed',provider='web_push',attempt_count=attempt_count+1,claimed_at=NULL,claimed_by=NULL,last_error='NO_ACTIVE_PUSH_DELIVERY',updated_at=clock_timestamp() WHERE id=$1`,
+            [job.job_id]
+          );
+          processed.push({jobId:job.job_id,state:'failed'});
+        }
+        continue;
+      }
       if(wantsMeta&&metaEnabled){
         const recipientPhone=detail.payload?.recipientPhone||detail.payload?.to;
         const templateName=detail.payload?.templateName;

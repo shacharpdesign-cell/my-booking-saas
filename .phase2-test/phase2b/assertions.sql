@@ -120,10 +120,13 @@ DECLARE
   catalog_result text := pg_get_function_result('public.public_booking_catalog(text)'::regprocedure);
   slots_result text := pg_get_function_result('public.public_available_slots(text,uuid,date)'::regprocedure);
 BEGIN
-  IF catalog_result ILIKE '%customer%' OR catalog_result ILIKE '%appointment%'
-     OR catalog_result ILIKE '%profile_id%' OR slots_result ILIKE '%customer%'
-     OR slots_result ILIKE '%appointment%' OR slots_result ILIKE '%profile_id%' THEN
-    RAISE EXCEPTION 'Phase 2B privacy assertion failed: public RPC result shape includes private identifiers/data';
+  IF catalog_result IS DISTINCT FROM
+    'TABLE(business_name text, address text, gallery_urls text[], service_id uuid, service_name text, duration_minutes integer, price numeric, city text, customer_information text, cancellation_notice_hours integer)' THEN
+    RAISE EXCEPTION 'Phase 2B privacy assertion failed: public_booking_catalog differs from its allowlisted public fields';
+  END IF;
+  IF slots_result IS DISTINCT FROM
+    'TABLE(start_at timestamp with time zone, local_label text)' THEN
+    RAISE EXCEPTION 'Phase 2B privacy assertion failed: public_available_slots differs from its allowlisted public fields';
   END IF;
 END;
 $public_result_shape$;
@@ -247,8 +250,50 @@ BEGIN
   IF to_regprocedure('public.customer_lookup(text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'Phase 2B security assertion failed: a standalone customer lookup API exists';
   END IF;
+  IF NOT has_function_privilege(
+       'booking_executor', 'phase2_private.current_auth_uid()', 'EXECUTE')
+     OR has_function_privilege(
+       'anon', 'phase2_private.current_auth_uid()', 'EXECUTE')
+     OR has_function_privilege(
+       'authenticated', 'phase2_private.current_auth_uid()', 'EXECUTE')
+     OR has_function_privilege(
+       'booking_api', 'phase2_private.current_auth_uid()', 'EXECUTE')
+     OR has_function_privilege(
+       'service_role', 'phase2_private.current_auth_uid()', 'EXECUTE')
+     OR has_schema_privilege('booking_executor', 'auth', 'USAGE')
+     OR NOT EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_proc AS helper
+       WHERE helper.oid = 'phase2_private.current_auth_uid()'::regprocedure
+         AND helper.proowner = 'postgres'::regrole
+         AND helper.prosecdef
+         AND helper.proconfig @> ARRAY['search_path=pg_catalog']
+     ) THEN
+    RAISE EXCEPTION 'Phase 2B security assertion failed: Auth subject helper boundary is invalid';
+  END IF;
 END;
 $function_grants$;
+
+BEGIN;
+SET LOCAL ROLE booking_api;
+DO $booking_rate_limit_assertion$
+DECLARE
+  attempt integer;
+  result_code text;
+BEGIN
+  FOR attempt IN 1..5 LOOP
+    result_code := public.consume_booking_rate_limit(repeat('f',64));
+    IF result_code <> 'ALLOWED' THEN
+      RAISE EXCEPTION 'Phase 2B rate-limit assertion failed: allowed attempt % returned %', attempt, result_code;
+    END IF;
+  END LOOP;
+  result_code := public.consume_booking_rate_limit(repeat('f',64));
+  IF result_code <> 'RATE_LIMITED' THEN
+    RAISE EXCEPTION 'Phase 2B rate-limit assertion failed: sixth attempt returned %', result_code;
+  END IF;
+END;
+$booking_rate_limit_assertion$;
+ROLLBACK;
 
 -- Authenticated owners can create for their own business through the shared
 -- authoritative insertion primitive; roll back the synthetic probe afterward.
@@ -319,6 +364,122 @@ BEGIN
   END IF;
 END;
 $owner_token_hash_assertion$;
+ROLLBACK;
+
+-- Owner status transitions are scoped to the authenticated tenant and terminal.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+DO $owner_transition_states$
+DECLARE
+  result_code text;
+BEGIN
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000001'::uuid, 'completed');
+  IF result_code <> 'UPDATED' THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: scheduled to completed returned %', result_code;
+  END IF;
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000003'::uuid, 'no_show');
+  IF result_code <> 'UPDATED' THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: scheduled to no_show returned %', result_code;
+  END IF;
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000004'::uuid, 'cancelled');
+  IF result_code <> 'UPDATED' THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: scheduled to cancelled returned %', result_code;
+  END IF;
+
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000001'::uuid, 'cancelled');
+  IF result_code <> 'INVALID_STATUS_TRANSITION' THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: completed re-transition returned %', result_code;
+  END IF;
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000003'::uuid, 'completed');
+  IF result_code <> 'INVALID_STATUS_TRANSITION' THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: no_show re-transition returned %', result_code;
+  END IF;
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000004'::uuid, 'completed');
+  IF result_code <> 'INVALID_STATUS_TRANSITION' THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: cancelled re-transition returned %', result_code;
+  END IF;
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000007'::uuid, 'scheduled');
+  IF result_code <> 'INVALID_STATUS_TRANSITION' THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: reactivation attempt returned %', result_code;
+  END IF;
+END;
+$owner_transition_states$;
+
+SELECT set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000002',true);
+DO $owner_b_cross_tenant_mutations$
+DECLARE
+  result_code text;
+BEGIN
+  result_code := public.owner_transition_appointment(
+    'f2b20001-0000-4000-8000-000000000005'::uuid, 'cancelled');
+  IF result_code <> 'UNAUTHORIZED' THEN
+    RAISE EXCEPTION 'Cross-tenant transition assertion failed: owner B received %', result_code;
+  END IF;
+  result_code := public.owner_reschedule_appointment(
+    'f2b20001-0000-4000-8000-000000000005'::uuid,
+    'b0000000-0000-4000-8000-000000000011'::uuid,
+    CURRENT_DATE + 1,
+    TIME '08:00'
+  );
+  IF result_code <> 'UNAUTHORIZED' THEN
+    RAISE EXCEPTION 'Cross-tenant reschedule assertion failed: owner B received %', result_code;
+  END IF;
+END;
+$owner_b_cross_tenant_mutations$;
+
+SELECT set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+DO $owner_a_cross_tenant_reschedule$
+DECLARE
+  result_code text;
+BEGIN
+  result_code := public.owner_reschedule_appointment(
+    'f2b20001-0000-4000-8000-000000000006'::uuid,
+    'b0000000-0000-4000-8000-000000000001'::uuid,
+    CURRENT_DATE + 1,
+    TIME '08:00'
+  );
+  IF result_code <> 'UNAUTHORIZED' THEN
+    RAISE EXCEPTION 'Cross-tenant reschedule assertion failed: owner A received %', result_code;
+  END IF;
+END;
+$owner_a_cross_tenant_reschedule$;
+RESET ROLE;
+
+DO $owner_transition_persistence$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.appointments
+    WHERE id='f2b20001-0000-4000-8000-000000000001'
+      AND status='completed' AND cancelled_at IS NULL AND cancelled_by IS NULL
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.appointments
+    WHERE id='f2b20001-0000-4000-8000-000000000003'
+      AND status='no_show' AND cancelled_at IS NULL AND cancelled_by IS NULL
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.appointments
+    WHERE id='f2b20001-0000-4000-8000-000000000004'
+      AND status='cancelled' AND cancelled_at IS NOT NULL AND cancelled_by='owner'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.appointments
+    WHERE id='f2b20001-0000-4000-8000-000000000005'
+      AND status='scheduled'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.appointments
+    WHERE id='f2b20001-0000-4000-8000-000000000006'
+      AND status='scheduled'
+  ) THEN
+    RAISE EXCEPTION 'Owner transition assertion failed: persisted state or cross-tenant failure changed rows';
+  END IF;
+END;
+$owner_transition_persistence$;
 ROLLBACK;
 
 -- Customer cancellation is a token capability. Verify the configurable cutoff,

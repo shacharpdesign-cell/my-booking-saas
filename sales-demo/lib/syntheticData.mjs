@@ -112,7 +112,7 @@ export function createSyntheticBusinessData(business, now = new Date()) {
     ? ['new_booking','fitness','cancellation','smart_growth','waitlist','reschedule','fitness']
     : ['new_booking','attendance_pending','cancellation','smart_growth','waitlist','reschedule','informational'];
   const notificationTitles = {
-    new_booking:'תור חדש נקבע', attendance_pending:'ממתין לאישור נוכחות', cancellation:'תור בוטל', smart_growth:'הזדמנות Smart Growth', waitlist:'לקוח הצטרף לרשימת המתנה', reschedule:'התור נדחה מועד', fitness:'אירוע בשיעור קבוצתי', informational:'עדכון עסקי',
+    new_booking:'תור חדש נקבע', attendance_pending:'ממתין לאישור נוכחות', cancellation:'תור בוטל', smart_growth:'הזדמנות לצמיחה', waitlist:'לקוח הצטרף לרשימת המתנה', reschedule:'התור נדחה מועד', fitness:'אירוע בשיעור קבוצתי', informational:'עדכון עסקי',
   };
   const notifications = Array.from({ length:14 }, (_, index) => {
     const type = notificationTypes[index % notificationTypes.length];
@@ -171,7 +171,7 @@ export function createSyntheticBusinessData(business, now = new Date()) {
     waitlistCustomers,
     notifications,
     recommendations,
-    actionHistory:['הדמו נטען עם פעילות היסטורית','נוצרו המלצות Smart Growth','נבדקה רשימת המתנה'],
+    actionHistory:['הדמו נטען עם פעילות היסטורית','נוצרו הזדמנויות לצמיחה','נבדקה רשימת המתנה'],
   };
 }
 

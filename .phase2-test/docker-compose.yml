@@ -14,6 +14,7 @@ services:
       - phase2-pgdata:/var/lib/postgresql/data
       - ./bootstrap:/phase2/bootstrap:ro
       - ../docs:/workspace/docs:ro
+      - ../supabase:/workspace/supabase:ro
       - ./:/workspace/.phase2-test:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]

@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { getSupabase } from '../../lib/supabase';
 import { META_TEMPLATE_DRAFTS } from '../../lib/metaWhatsAppTemplates.mjs';
+import PwaPushControls from '../ui/PwaPushControls';
 
 export default function CommunicationSettings({ profileId }: { profileId:string }) {
   const [draft,setDraft] = useState<{
@@ -105,6 +106,7 @@ export default function CommunicationSettings({ profileId }: { profileId:string 
         <div className="mt-4 grid gap-2 sm:grid-cols-2"><div className="rounded-lg border border-[#eadbd2] bg-white p-3"><p className="text-[10px] text-[#987a64]">מספר עסק</p><p className="mt-1 text-sm font-bold text-[#4c2031]">{connection?.displayPhoneNumber||'לא מחובר'}</p></div><div className="rounded-lg border border-[#eadbd2] bg-white p-3"><p className="text-[10px] text-[#987a64]">סטטוס אימות</p><p className="mt-1 text-sm font-bold text-[#4c2031]">{connection?.simulated?'סימולציה בלבד':connection?.permissionStatus?.verified?'מאומת':'לא מאומת'}</p></div></div>
         <details className="mt-4 rounded-lg border border-[#eadbd2] bg-white p-3"><summary className="cursor-pointer text-xs font-bold text-[#603143]">תבניות הודעה מוגדרות</summary><div className="mt-3 space-y-2">{META_TEMPLATE_DRAFTS.map(template=><div key={template.eventType} className="rounded-lg border border-[#eadbd2] p-3"><p className="text-xs font-bold text-[#4c2031]">{template.name}</p><p className="mt-1 text-[11px] leading-5 text-[#806d70]">{template.contentPreview}</p><p className="mt-2 text-[10px] text-[#987a64]">{template.category} · טיוטה · לא אושרה על ידי Meta</p></div>)}</div></details>
       </section>
+      <PwaPushControls profileId={profileId} />
       <form onSubmit={save} className="mt-5 space-y-3">
         {[
           ['confirmation_enabled','אישור הזמנה'],['attendance_confirmation_enabled','בקשת אישור נוכחות'],['reminder_enabled','תזכורות לתור'],

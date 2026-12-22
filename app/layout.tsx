@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Accessibility from "./ui/Accessibility";
 import PublicFooter from "./ui/PublicFooter";
+import PwaRegister from "./ui/PwaRegister";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -18,6 +19,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "MyBooking | ניהול והזמנת תורים",
   description: "MyBooking — מערכת לניהול העסק והזמנת תורים אונליין.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/mybooking-icon.svg",
+    apple: "/mybooking-icon.svg",
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -31,6 +37,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <a href="#main-content" className="skip-link">דילוג לתוכן הראשי</a>
         {children}
         <PublicFooter />
+        <PwaRegister />
         <Accessibility />
       </body>
     </html>

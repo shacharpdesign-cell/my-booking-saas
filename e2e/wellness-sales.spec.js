@@ -17,6 +17,10 @@ for (const viewport of [{width:360,height:800},{width:390,height:844},{width:768
     await expect(page.getByText('נוכחות אושרה בדמו')).toBeVisible();
 
     await page.getByRole('button', { name: /לוח הבעלים/ }).click();
+    if (viewport.width < 640) {
+      const nav = page.locator('details').filter({hasText:'ניווט ניהול'}).first();
+      if (!(await nav.evaluate((element)=>element.open))) await nav.locator('summary').click();
+    }
     await page.getByRole('button', { name:'התראות', exact:true }).click();
     await expect(page.getByRole('heading', { name:'מרכז התראות' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);

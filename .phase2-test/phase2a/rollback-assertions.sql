@@ -15,13 +15,13 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.appointments
              WHERE id='f2a10000-0000-4000-8000-000000000001'
                AND (status<>'noshow'
-                 OR start_time<>TIMESTAMPTZ '2026-09-30 09:00:00+00'
-                 OR end_time<>TIMESTAMPTZ '2026-09-30 09:30:00+00'))
+                 OR start_time<>TIMESTAMPTZ '2036-10-02 09:00:00+00'
+                 OR end_time<>TIMESTAMPTZ '2036-10-02 09:30:00+00'))
      OR EXISTS (SELECT 1 FROM public.appointments
                 WHERE id='f2a10000-0000-4000-8000-000000000002'
                   AND (status<>'scheduled'
-                    OR start_time<>TIMESTAMPTZ '2026-09-30 09:30:00+00'
-                    OR end_time<>TIMESTAMPTZ '2026-09-30 10:00:00+00')) THEN
+                    OR start_time<>TIMESTAMPTZ '2036-10-02 09:30:00+00'
+                    OR end_time<>TIMESTAMPTZ '2036-10-02 10:00:00+00')) THEN
     RAISE EXCEPTION 'Rollback assertion failed: synthetic evidence appointment values changed';
   END IF;
   IF EXISTS (SELECT 1 FROM information_schema.columns
@@ -47,7 +47,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.appointments
                  WHERE id='f2a10000-0000-4000-8000-000000000001'
                    AND status='noshow'
-                   AND start_time=TIMESTAMPTZ '2026-09-30 09:00:00+00') THEN
+                   AND start_time=TIMESTAMPTZ '2036-10-02 09:00:00+00') THEN
     RAISE EXCEPTION 'Rollback assertion failed: synthetic evidence row A was modified';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.profiles

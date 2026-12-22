@@ -246,7 +246,7 @@ export default function StudioLumaDemoHub() {
 
   const slots = useMemo(() => getDemoSlots(state, selectedDate, selectedServiceId), [state, selectedDate, selectedServiceId]);
   const activeDemoBusiness = demoBusinesses.find((business) => business.id === activeDemoBusinessId) || demoBusinesses[0];
-  const salesWorkingDate = salesMode ? nextWorkingDateKey() : industrySelections[selectedIndustry].date;
+  const salesWorkingDate = industrySelections[selectedIndustry].date;
   const activeIndustryServices = selectedIndustry === 'fit'
     ? (activeDemoBusiness?.template === 'fit' && activeDemoBusiness.services?.length
       ? activeDemoBusiness.services
@@ -272,7 +272,8 @@ export default function StudioLumaDemoHub() {
     setSelectedServiceId('luma-womens-cut');
     setCustomerName('לקוח/ה דמו');
     setCustomerPhone('0500000000');
-    setSelectedIndustry('barber');
+    const preservedIndustry = selectedIndustry;
+    setSelectedIndustry(preservedIndustry);
     setIndustrySelections({
       barber: { serviceId: 'barber-cut', date: fresh.defaultDate, time: '' },
       beauty: { serviceId: 'beauty-facial', date: fresh.defaultDate, time: '' },
@@ -281,7 +282,7 @@ export default function StudioLumaDemoHub() {
     });
     setFitRegistrationsByBusiness({});
     setDemoBusinesses(SEED_DEMO_BUSINESSES);
-    setActiveDemoBusinessId('studio-luma');
+    setActiveDemoBusinessId(SEED_DEMO_BUSINESSES.find((business) => business.template === preservedIndustry)?.id || 'studio-luma');
     setCreateBusinessOpen(false);
     setNewBusiness({ name:'', slug:'', contact:'', type:'barber', address:'', template:'barber', beautyServiceOneName:'ניקוי עמוק לפנים', beautyServiceOneDuration:'60', beautyServiceOnePrice:'360', beautyServiceTwoName:'טיפול לחות וזוהר', beautyServiceTwoDuration:'50', beautyServiceTwoPrice:'320' });
     setCreateBusinessError('');
@@ -290,11 +291,15 @@ export default function StudioLumaDemoHub() {
       { id:'demand-1', customerName:'נועה ברק', phone:'0501111111', serviceName:'תספורת ועיצוב', preference:'WhatsApp', status:'open' },
       { id:'demand-2', customerName:'מאיה לוי', phone:'0522222222', serviceName:'ניקוי עמוק לפנים', preference:'WhatsApp', status:'open' },
     ]);
-    setPersonalizedName('');
     setDemoAttendanceStatus('not_requested');
     setSalesMode(false);
     setMessage('ההדגמה אופסה למצב ההתחלתי.');
   }
+
+  useEffect(() => {
+    window.__MYBOOKING_RESET_DEMO__ = resetDemo;
+    return () => { delete window.__MYBOOKING_RESET_DEMO__; };
+  });
 
   function updateService(id, field, value) {
     setState((current) => ({
@@ -430,7 +435,7 @@ export default function StudioLumaDemoHub() {
               <h1 className="text-xl font-bold text-[#512135]">הדגמת המערכת</h1>
             </div>
           </div>
-          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <div className="hidden w-full gap-2 sm:flex sm:w-auto">
             {salesMode && <a href="https://wa.me/972545810415" target="_blank" rel="noopener noreferrer" aria-label="לתיאום הדגמה אישית ב-WhatsApp" className="grid min-h-11 flex-1 place-items-center rounded-lg bg-[#25D366] px-3 py-2 text-xs font-black text-[#12331f] sm:flex-none">צרו איתי קשר</a>}
             {salesMode && <>
               <Link href="/sales" className="min-h-11 flex-1 rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-center text-xs font-semibold text-[#603143] sm:flex-none">לעמוד הראשי</Link>
@@ -438,7 +443,19 @@ export default function StudioLumaDemoHub() {
               <button type="button" onClick={() => setActiveView('customer')} className={`min-h-11 flex-1 rounded-lg border px-3 py-2 text-xs font-semibold sm:flex-none ${activeView==='customer'?'border-[#315145] bg-[#315145] text-white':'border-[#5a2439] bg-white text-[#603143]'}`}>חוויית לקוח</button>
             </>}
             {!salesMode && <button type="button" onClick={() => setGuided((value) => !value)} className="rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-xs font-semibold text-[#603143]">{guided ? 'מצב חופשי' : 'מצב מודרך'}</button>}
-            <button type="button" onClick={resetDemo} className="rounded-lg border border-[#dfcfc5] bg-[#fffdfa] px-3 py-2 text-xs font-semibold text-[#603143]">איפוס הדגמה</button>
+          </div>
+          <div className="flex w-full items-center gap-2 sm:hidden">
+            <div className="grid min-h-11 flex-1 grid-cols-2 gap-1 rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-1" aria-label="בחירת חוויית הדגמה">
+              <button type="button" aria-pressed={activeView==='owner'} onClick={() => setActiveView('owner')} className={`min-h-9 rounded-lg text-xs font-bold ${activeView==='owner'?'bg-[#5a2439] text-white':'text-[#603143]'}`}>לוח הבעלים</button>
+              <button type="button" aria-pressed={activeView==='customer'} onClick={() => setActiveView('customer')} className={`min-h-9 rounded-lg text-xs font-bold ${activeView==='customer'?'bg-[#315145] text-white':'text-[#603143]'}`}>חוויית לקוח</button>
+            </div>
+            {salesMode && <a href="https://wa.me/972545810415" target="_blank" rel="noopener noreferrer" aria-label="יצירת קשר ב-WhatsApp" className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#25D366] text-xs font-black text-[#12331f]">צור קשר</a>}
+            <details className="relative shrink-0 sm:hidden">
+              <summary aria-label="אפשרויות נוספות" className="grid size-11 cursor-pointer place-items-center rounded-xl border border-[#dfcfc5] bg-[#fffdfa] text-lg font-black text-[#603143]">•••</summary>
+              <div className="absolute left-0 top-[48px] z-30 w-44 rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-2 shadow-lg">
+                {salesMode && <Link href="/sales" className="block min-h-11 rounded-lg px-3 py-3 text-xs font-bold text-[#603143]">לעמוד הראשי</Link>}
+              </div>
+            </details>
           </div>
         </header>
 
@@ -527,7 +544,7 @@ export default function StudioLumaDemoHub() {
               setSelectedDate={(date) => setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], date, time: '' } }))}
               selectedTime={industrySelections[selectedIndustry].time}
               setSelectedTime={(time) => setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], time } }))}
-              slots={getDemoSlots({ ...state, business: { ...state.business, industry: selectedIndustry }, services: activeIndustryServices }, industrySelections[selectedIndustry].date, industrySelections[selectedIndustry].serviceId)}
+              slots={getDemoSlots({ ...state, business: { ...state.business, industry: selectedIndustry }, services: activeIndustryServices }, salesWorkingDate, industrySelections[selectedIndustry].serviceId)}
               customerName={customerName}
               setCustomerName={setCustomerName}
               customerPhone={customerPhone}
@@ -608,7 +625,6 @@ export default function StudioLumaDemoHub() {
             stateAppointments={state.appointments}
             onOpenCustomer={(customerId)=>{setMessage(`פרופיל לקוח בדמו נבחר: ${customerId}`)}}
             onOpenBooking={() => setActiveView('calendar')}
-            onOpenCustomerView={() => setActiveView('customer')}
             onEditServices={() => setActiveView('setup')}
             onCreateAppointment={(input)=>{
               const syntheticAppointments=(activeDemoBusiness?.syntheticData?.appointments||[]).filter((appointment)=>appointment.industry===selectedIndustry&&appointment.status==='scheduled');

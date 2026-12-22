@@ -14,6 +14,7 @@
     "test:trusted-client-ip": "node --test lib/trustedClientIp.test.mjs",
     "test:whatsapp": "node --test lib/whatsapp.test.mjs",
     "test:notifications": "node --test lib/notificationAutomation.test.mjs lib/notificationAdapters.test.mjs",
+    "test:web-push": "node --test lib/webPushPolicy.test.mjs",
     "test:meta-whatsapp": "node --test lib/metaWhatsAppProvider.test.mjs lib/metaWebhook.test.mjs",
     "test:demo-owner": "node --test lib/demoOwnerAuthorization.test.mjs",
     "test:studio-luma-demo": "node --test lib/studioLumaDemo.test.mjs",
@@ -22,22 +23,24 @@
     "test:billing": "node --test lib/billingDomain.test.mjs lib/morningProvider.test.mjs lib/commercialAdapters.test.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.117.1",
-    "libphonenumber-js": "1.13.14",
-    "next": "16.3.6",
-    "pg": "8.23.0",
+    "@supabase/supabase-js": "^2.121.0",
+    "libphonenumber-js": "^1.13.19",
+    "next": "^16.5.3",
+    "pg": "^8.23.1",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.64.1",
-    "@tailwindcss/postcss": "^4",
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^20",
-    "@types/react": "^19",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.3.6",
-    "tailwindcss": "^4",
-    "typescript": "^5"
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5",
+    "typescript-eslint": "^8.72.2"
   }
 }

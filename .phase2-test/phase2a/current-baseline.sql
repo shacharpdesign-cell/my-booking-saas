@@ -6,7 +6,9 @@ CREATE SCHEMA auth;
 CREATE SCHEMA extensions;
 
 CREATE TABLE auth.users (
-  id uuid PRIMARY KEY
+  id uuid PRIMARY KEY,
+  aud text,
+  role text
 );
 
 CREATE FUNCTION auth.uid()
@@ -22,6 +24,8 @@ CREATE TABLE public.profiles (
   business_name text NOT NULL,
   slug text NOT NULL UNIQUE,
   address text,
+  city text,
+  customer_information text,
   weekly_hours jsonb,
   instagram text,
   gallery_urls text[] NOT NULL DEFAULT '{}',

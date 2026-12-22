@@ -113,15 +113,41 @@ export default function IndustryBookingPreview({
   const [demandConsent, setDemandConsent] = useState(false);
   const [demandMessage, setDemandMessage] = useState('');
 
+  const todayKey = (() => {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0,10);
+  })();
+
+  const getShiftedDate = (dateKey, offset) => {
+    const date = new Date(`${dateKey}T12:00:00`);
+    if (Number.isNaN(date.getTime())) return todayKey;
+    date.setDate(date.getDate() + offset);
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0,10);
+  };
+
+  const moveDate = (offset) => {
+    const next = getShiftedDate(selectedDate, offset);
+    if (next < todayKey) return;
+    setSelectedDate(next);
+    setSelectedTime('');
+  };
+
   useEffect(() => {
     if (industry === 'fit') queueMicrotask(() => setFitHydrated(true));
   }, [industry]);
   const selectedService = services.find((service) => service.id === selectedServiceId);
 
   const dateControl = (
-    <label className="grid gap-2 text-sm font-semibold">תאריך
-      <input type="date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setSelectedTime(''); }} className="min-h-12 w-full rounded-xl border px-3 py-3 text-sm" />
-    </label>
+    <div className="grid gap-2 text-sm font-semibold">
+      <span>תאריך</span>
+      <div className="grid grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2" dir="rtl">
+        <button type="button" aria-label="היום הקודם" disabled={selectedDate <= todayKey} onClick={() => moveDate(-1)} className="grid min-h-11 w-11 place-items-center rounded-lg border border-[#eadbd2] bg-white text-lg font-black disabled:cursor-not-allowed disabled:opacity-40">›</button>
+        <input type="date" aria-label="תאריך" min={todayKey} value={selectedDate} onChange={(event) => { const value = event.target.value; if (!value || value < todayKey) { setSelectedDate(todayKey); setSelectedTime(''); return; } setSelectedDate(value); setSelectedTime(''); }} className="min-h-12 w-full min-w-0 rounded-xl border px-3 py-3 text-sm" />
+        <button type="button" aria-label="היום הבא" onClick={() => moveDate(1)} className="grid min-h-11 w-11 place-items-center rounded-lg border border-[#eadbd2] bg-white text-lg font-black">‹</button>
+      </div>
+    </div>
   );
 
   const timeControl = (
@@ -237,7 +263,7 @@ export default function IndustryBookingPreview({
 
           <section id="fit-schedule" className="mt-10 border-t border-white/15 pt-8">
             <div className="grid gap-7 lg:grid-cols-[240px_1fr]">
-              <aside><p className="text-[10px] font-black tracking-[0.18em] text-[#c9f34a]">WEEKLY SCHEDULE</p><h3 className="mt-3 text-2xl font-black">{formatDate(selectedDate)}</h3><p className="mt-4 text-xs leading-6 text-white/55">המקומות מתעדכנים בעת ההרשמה או הביטול.</p></aside>
+              <aside><p className="text-[10px] font-black tracking-[0.18em] text-[#c9f34a]">WEEKLY SCHEDULE</p><h3 className="mt-3 text-2xl font-black">{formatDate(selectedDate)}</h3><div className="mt-4 text-[#17191a]">{dateControl}</div><p className="mt-4 text-xs leading-6 text-white/55">המקומות מתעדכנים בעת ההרשמה או הביטול.</p></aside>
               <div className="grid gap-3 md:grid-cols-3">
                 {dynamicSessions.map((session) => {
                   const registered = fitRegistrations.includes(session.id);
@@ -354,7 +380,9 @@ export default function IndustryBookingPreview({
   const shiftDate = (days) => {
     const date = new Date(`${selectedDate}T12:00:00Z`);
     date.setUTCDate(date.getUTCDate() + days);
-    setSelectedDate(date.toISOString().slice(0, 10));
+    const next = date.toISOString().slice(0, 10);
+    if (next < todayKey) return;
+    setSelectedDate(next);
     setSelectedTime('');
   };
 
@@ -402,8 +430,8 @@ export default function IndustryBookingPreview({
           <div className="grid gap-7 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_290px]">
             <div className="space-y-6">
               <div>
-                <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-black text-[#38231e]" htmlFor="hair-date">בחרו תאריך</label><div className="flex gap-2"><button type="button" aria-label="יום קודם" onClick={() => shiftDate(-1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">←</button><button type="button" aria-label="יום הבא" onClick={() => shiftDate(1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">→</button></div></div>
-                <input id="hair-date" type="date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setSelectedTime(''); }} className="min-h-12 w-full rounded-xl border border-[#d9cbb8] bg-white px-4 py-3 text-sm text-[#38231e]" />
+                <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-black text-[#38231e]" htmlFor="hair-date">בחרו תאריך</label><div className="flex gap-2"><button type="button" aria-label="היום הקודם" disabled={selectedDate <= todayKey} onClick={() => shiftDate(-1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">←</button><button type="button" aria-label="היום הבא" onClick={() => shiftDate(1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">→</button></div></div>
+                <input id="hair-date" type="date" aria-label="תאריך" min={todayKey} value={selectedDate} onChange={(event) => { const value=event.target.value; if (!value || value < todayKey) { setSelectedDate(todayKey); setSelectedTime(''); return; } setSelectedDate(value); setSelectedTime(''); }} className="min-h-12 w-full rounded-xl border border-[#d9cbb8] bg-white px-4 py-3 text-sm text-[#38231e]" />
               </div>
               <div>
                 <p className="mb-3 text-sm font-black text-[#38231e]">שעות זמינות</p>

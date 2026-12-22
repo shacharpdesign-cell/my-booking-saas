@@ -1,3 +1,29 @@
 {
-    "gitdoc.enabled": true
+    "gitdoc.enabled": true,
+    "chat.tools.terminal.autoApprove": {
+        "/^Select-String \\.phase2-test\\\\README\\.md -Pattern 'TrainerApi\\|approval\\|review\\|Docker' \\| ForEach-Object \\{\"\\$\\(\\$_\\.LineNumber\\): \\$\\(\\$_\\.Line\\)\"\\} \\| Select-Object -First 30; docker context show; docker version --format '\\{\\{\\.Server\\.Version\\}\\}' 2>&1 \\| Select-Object -First 3; Get-ChildItem Env:DOCKER\\* \\| Select Name; Test-Path \\.phase2-test\\\\docker-compose\\.api-e2e\\.yml; Test-Path \\.phase2-test\\\\phase2b\\\\trainer-api-integration-setup\\.sql$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^powershell -NoProfile -ExecutionPolicy Bypass -File \\.phase2-test\\\\run-tests\\.ps1 -TrainerApiIntegration \\*>&1 \\| Select-Object -Last 80; \"EXIT=\\$LASTEXITCODE\"$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^Get-Content \\.phase2-test\\\\phase2b\\\\concurrency\\.ps1 \\| Select-Object -Skip 60 -First 90; Select-String \\.phase2-test\\\\run-tests\\.ps1 -Pattern 'concurrency\\|TrainerApiIntegration\\|playwright' \\| % \\{\"\\$\\(\\$_\\.LineNumber\\): \\$\\(\\$_\\.Line\\)\"\\}$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^powershell -NoProfile -ExecutionPolicy Bypass -File \\.phase2-test\\\\run-tests\\.ps1 -TrainerApiIntegration \\*>&1 \\| Select-String -Pattern 'PASS\\|FAIL\\|Expected\\|Error\\|passed\\|failed\\|✓\\|✘\\|ok ' \\| Select-Object -Last 40; docker ps -a --filter name=phase2 --format '\\{\\{\\.Names\\}\\}'; docker volume ls --filter name=phase2 -q$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^docker images --format '\\{\\{\\.Repository\\}\\}:\\{\\{\\.Tag\\}\\} \\{\\{\\.Size\\}\\}'; node -v; Get-Content package\\.json; Select-String \\.phase2-test\\\\validate-static\\.ps1 -Pattern 'api-e2e\\|internal\\|ports\\|published\\|3188\\|trainer-api' \\| % \\{\"\\$\\(\\$_\\.LineNumber\\): \\$\\(\\$_\\.Line\\)\"\\}; Get-Content \\.gitignore \\| Select-String 'phase2\\|next\\|node_modules\\|results'$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^Get-ChildItem -Force -Filter '\\.env\\*' \\| Select Name; Test-Path package-lock\\.json; Select-String \\.phase2-test\\\\run-tests\\.ps1 -Pattern 'dockerContext =\\|\\\\\\$script:dockerContext' \\| Select -First 3 \\| % \\{\"\\$\\(\\$_\\.LineNumber\\): \\$\\(\\$_\\.Line\\)\"\\}; Get-Content \\.phase2-test\\\\run-tests\\.ps1 \\| Select-Object -Skip 244 -First 4; Get-Content \\.phase2-test\\\\run-tests\\.ps1 \\| Select-Object -Skip 290 -First 25$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    }
 }
