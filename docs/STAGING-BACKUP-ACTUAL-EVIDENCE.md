@@ -19,14 +19,18 @@
 - RLS-enabled public relations verified: 24
 - Staging row counts in the disposable restore: 0 profiles, 0 appointments, 0 customers
 - Supabase-only `supabase_vault` extension is unavailable in plain PostgreSQL 17.6
+- This is partial PostgreSQL restoration, not verified full Supabase disaster recovery
+- Full ownership and ACL recovery requires restoring against a Supabase-compatible role map, preserving `anon`, `authenticated`, `authenticator`, `service_role`, `booking_api`, `booking_executor`, `postgres` and `supabase_admin`; plain PostgreSQL cannot prove that grant graph
+- Auth recovery requires a separately approved Auth export/configuration recovery procedure
 - Container and plaintext restore files were removed
 
 ## Scheduler
 
 - `MyBooking Staging Independent Backup`: registered, daily 02:30, local computer required
 - `MyBooking Staging Independent Backup Monitor`: registered, daily 03:15
-- Immediate scheduled execution validation did not complete: task entered `Running`, produced an incomplete zero-byte run and was stopped
+- Scheduled execution remains unvalidated: latest task result code `267014` / `2147946720`; Docker Desktop is session-bound and Windows task execution could not complete independently
 - Manual authenticated backup execution succeeded
+- A verified daily run requires an approved Windows logon/session or a separate cloud runner with direct PostgreSQL tooling
 - Monitor manual execution succeeded
 
 ## Remaining Independent Destination

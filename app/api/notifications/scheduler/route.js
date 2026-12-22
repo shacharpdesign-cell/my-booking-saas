@@ -37,7 +37,7 @@ export async function POST(request) {
     const processed = [];
     for (const job of due.rows) {
       const details=await queryBookingDatabase(
-        `SELECT j.profile_id,j.channel,j.payload,c.status AS connection_status,c.phone_number_id,c.credential_reference,c.permission_status,
+        `SELECT j.profile_id,j.channel,j.payload,j.recipient_reference,c.status AS connection_status,c.phone_number_id,c.credential_reference,c.permission_status,
                 t.status AS template_status
          FROM public.notification_jobs j
          LEFT JOIN public.whatsapp_connections c ON c.profile_id=j.profile_id
@@ -48,7 +48,8 @@ export async function POST(request) {
       const detail=details.rows[0]||{};
       const wantsMeta=detail.channel==='whatsapp'||job.payload?.channel==='whatsapp'||detail.payload?.channel==='whatsapp';
       const wantsPush=detail.channel==='push'||job.payload?.channel==='push'||detail.payload?.channel==='push';
-      if(wantsPush && (process.env.PILOT_MAINTENANCE_MODE === 'true' || process.env.WEB_PUSH_EXTERNAL_DELIVERY_ENABLED !== 'true')) {
+      const wantsCustomerPush=detail.channel==='customer_push'||job.payload?.channel==='customer_push'||detail.payload?.channel==='customer_push';
+      if((wantsPush||wantsCustomerPush) && (process.env.PILOT_MAINTENANCE_MODE === 'true' || process.env.WEB_PUSH_EXTERNAL_DELIVERY_ENABLED !== 'true')) {
         await queryBookingDatabase(
           `UPDATE public.notification_jobs SET status='skipped',claimed_at=NULL,claimed_by=NULL,last_error='WEB_PUSH_EXTERNAL_DELIVERY_DISABLED',updated_at=clock_timestamp() WHERE id=$1`,
           [job.job_id]
@@ -66,6 +67,45 @@ export async function POST(request) {
       }
 
       let result;
+      if(wantsCustomerPush){
+        const appointmentReference=detail.payload?.appointment_id||detail.recipientReference||job.recipient_reference;
+        const waitlistReference=detail.payload?.offer_id ? detail.recipient_reference || null : null;
+        const subscriptions=await queryBookingDatabase(
+          `SELECT id,endpoint,p256dh,auth,appointment_id,waitlist_request_id
+           FROM public.customer_push_subscriptions
+           WHERE profile_id=$1 AND status='active'
+             AND ($2::uuid IS NULL OR appointment_id=$2)
+             AND ($3::uuid IS NULL OR waitlist_request_id=$3)
+           LIMIT 100`,
+          [detail.profile_id,appointmentReference||null,waitlistReference||null]
+        );
+        let sentCount=0;
+        for(const subscription of subscriptions.rows){
+          const pushResult=await sendWebPush({endpoint:subscription.endpoint,keys:{p256dh:subscription.p256dh,auth:subscription.auth}},{
+            title:String(detail.payload?.title||'MyBooking'),
+            body:String(detail.payload?.body||'עדכון לתור'),
+            tag:String(job.deduplication_key||'mybooking-customer'),
+            url:String(detail.payload?.url||'/manage'),
+          });
+          await queryBookingDatabase(
+            `INSERT INTO public.customer_push_delivery_attempts(profile_id,subscription_id,notification_job_id,status,attempt_count,status_code,payload_hash,last_error)
+             VALUES($1,$2,$3,$4,1,$5,$6,$7)`,
+            [detail.profile_id,subscription.id,job.job_id,pushResult.status,pushResult.statusCode||null,job.deduplication_key,pushResult.error||null]
+          );
+          if(pushResult.status==='expired'){
+            await queryBookingDatabase(`UPDATE public.customer_push_subscriptions SET status='expired',updated_at=clock_timestamp() WHERE id=$1`,[subscription.id]);
+          }
+          if(pushResult.status==='sent') sentCount+=1;
+        }
+        if(sentCount>0){
+          await queryBookingDatabase(`UPDATE public.notification_jobs SET status='sent',provider='web_push',attempt_count=attempt_count+1,claimed_at=NULL,claimed_by=NULL,updated_at=clock_timestamp() WHERE id=$1`,[job.job_id]);
+          processed.push({jobId:job.job_id,state:'sent'});
+        }else{
+          await queryBookingDatabase(`UPDATE public.notification_jobs SET status='failed',provider='web_push',attempt_count=attempt_count+1,claimed_at=NULL,claimed_by=NULL,last_error='NO_ACTIVE_CUSTOMER_PUSH_DELIVERY',updated_at=clock_timestamp() WHERE id=$1`,[job.job_id]);
+          processed.push({jobId:job.job_id,state:'failed'});
+        }
+        continue;
+      }
       if(wantsPush){
         const subscriptions=await queryBookingDatabase(
           `SELECT id,endpoint,p256dh,auth FROM public.owner_push_subscriptions

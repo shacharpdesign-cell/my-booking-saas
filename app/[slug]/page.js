@@ -5,6 +5,7 @@ import { useEffect, useState, use } from 'react';
 import { getSupabase } from '../../lib/supabase';
 import davidHemoLogo from '../../logos/David Hemo.png';
 import TrainerModule from '../ui/TrainerModule';
+import PwaCustomerPushControls from '../ui/PwaCustomerPushControls';
 import { getBusinessModule } from '../../lib/businessModules.mjs';
 
 export default function BusinessProfile({ params }) {
@@ -383,6 +384,7 @@ export default function BusinessProfile({ params }) {
                     </button>
                   </div>
                 )}
+                {managementToken&&<PwaCustomerPushControls managementToken={managementToken} compact />}
                 {bookingError && <p role="alert" className="mt-3 text-xs text-[#843e47]">{bookingError}</p>}
                 <button
                   type="button"

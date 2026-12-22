@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import PwaCustomerPushControls from '../ui/PwaCustomerPushControls';
 
 function formatAppointmentTime(value) {
   return new Intl.DateTimeFormat('he-IL', {
@@ -22,6 +23,7 @@ export default function CustomerAppointmentManagement() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [attendanceStatus, setAttendanceStatus] = useState('unavailable');
+  const [managementToken,setManagementToken] = useState('');
 
   const loadAppointment = useCallback(async managementToken => {
     const response = await fetch('/api/booking-management', {
@@ -47,6 +49,7 @@ export default function CustomerAppointmentManagement() {
     let active = true;
     const managementToken = window.location.hash.slice(1);
     tokenRef.current = managementToken;
+    queueMicrotask(() => setManagementToken(managementToken));
 
     void (async () => {
       if (!/^[0-9a-f]{64}$/.test(managementToken)) {
@@ -159,6 +162,7 @@ export default function CustomerAppointmentManagement() {
       setAppointment(current => current ? { ...current, status: 'cancelled', can_cancel: false } : current);
       setAttendanceStatus('cancelled');
       tokenRef.current = '';
+      setManagementToken('');
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
       setNotice('התור בוטל. פרטי התור נשמרו אצל העסק.');
     } catch (cancelError) {
@@ -209,6 +213,8 @@ export default function CustomerAppointmentManagement() {
                   {attendanceStatus === 'awaiting_confirmation' && <button type="button" onClick={confirmAttendance} disabled={saving} className="mt-3 min-h-11 w-full rounded-xl bg-[#315145] px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">אישור הגעה לתור</button>}
                 </div>
               )}
+
+              {appointment.status === 'scheduled' && managementToken&&<PwaCustomerPushControls managementToken={managementToken} />}
 
               {appointment.status === 'scheduled' && (
                 <div className="mt-5">

@@ -30,6 +30,8 @@ Apply only after the target's migration history and current schema are inventori
 14. `20261226040000_owner_onboarding_starter_services.sql`
 15. `20261227000000_platform_billing_morning.sql`
 16. `20261227010000_web_push_pwa.sql`
+17. `20261228000000_customer_web_push.sql`
+17. `20261228000000_customer_web_push.sql`
 
 ## Feature Gates
 

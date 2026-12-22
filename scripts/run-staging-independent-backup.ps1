@@ -20,6 +20,16 @@ $statusLog=Join-Path $BackupDirectory 'staging-independent-backup.jsonl'
 $started=(Get-Date).ToUniversalTime().ToString('o')
 
 try{
+  $dockerDesktop='C:\Program Files\Docker\Docker\Docker Desktop.exe'
+  if((Get-Command docker -ErrorAction SilentlyContinue)-and (Test-Path -LiteralPath $dockerDesktop)){docker desktop start 2>$null|Out-Null}
+
+  $dockerReady=$false
+  for($attempt=0;$attempt-lt60;$attempt++){
+    docker info --format '{{.ServerVersion}}' 2>$null|Out-Null
+    if($LASTEXITCODE-eq 0){$dockerReady=$true;break}
+  }
+  if(-not $dockerReady){throw 'Docker Desktop/Linux engine did not become ready.'}
+
   docker run --rm --network bridge `
     -v "${SecureDirectory}:/secure:ro" -v "${runDirectory}:/backup" `
     postgres:17.6-bookworm sh -lc 'cp /secure/pg_service.conf /tmp/pg_service.conf; cp /secure/pgpass /tmp/pgpass; cp /secure/staging-db-ca.pem /tmp/staging-db-ca.pem; chmod 600 /tmp/pgpass /tmp/staging-db-ca.pem; PGSERVICEFILE=/tmp/pg_service.conf PGSERVICE=booking-staging PGPASSFILE=/tmp/pgpass PGSSLROOTCERT=/tmp/staging-db-ca.pem PGSSLMODE=verify-full pg_dump --dbname="service=booking-staging" --format=custom --no-owner --no-acl --compress=9 --file=/backup/staging-database.dump; PGSERVICEFILE=/tmp/pg_service.conf PGSERVICE=booking-staging PGPASSFILE=/tmp/pgpass PGSSLROOTCERT=/tmp/staging-db-ca.pem PGSSLMODE=verify-full pg_dumpall --globals-only --no-role-passwords --file=/backup/staging-globals.sql'
@@ -61,6 +71,7 @@ try{
   ($record|ConvertTo-Json -Compress)|Add-Content -LiteralPath $statusLog -Encoding UTF8
   $record|ConvertTo-Json -Compress
 }catch{
+  Remove-Item -LiteralPath $runDirectory -Recurse -Force -ErrorAction SilentlyContinue
   $record=@{timestamp=$started;status='failure';error=$_.Exception.Message}
   ($record|ConvertTo-Json -Compress)|Add-Content -LiteralPath $statusLog -Encoding UTF8
   throw
