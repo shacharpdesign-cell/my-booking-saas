@@ -71,9 +71,16 @@ BEGIN
       RAISE EXCEPTION 'Owner notification event deduplication failed';
     END IF;
 
+    DELETE FROM public.notification_jobs
+    WHERE profile_id=v_profile_a AND deduplication_key='synthetic:reminder-job';
+
     INSERT INTO public.notification_jobs(profile_id,event_type,event_identity,recipient_kind,channel,payload,deduplication_key,scheduled_at,status,provider)
-    VALUES(v_profile_a,'appointment_reminder_due','synthetic-reminder','customer','internal','{}'::jsonb,'synthetic:reminder-job',clock_timestamp(),'scheduled','simulated')
-    ON CONFLICT(profile_id,deduplication_key) DO NOTHING;
+    VALUES(v_profile_a,'appointment_reminder_due','synthetic-reminder','customer','internal','{}'::jsonb,'synthetic:reminder-job',clock_timestamp(),'scheduled','simulated');
+
+    UPDATE public.notification_jobs
+    SET scheduled_at=clock_timestamp(),status='scheduled',next_attempt_at=NULL,claimed_at=NULL,claimed_by=NULL,
+        attempt_count=0,updated_at=clock_timestamp()
+    WHERE profile_id=v_profile_a AND deduplication_key='synthetic:reminder-job';
 
     SELECT count(*) INTO v_claim_count
     FROM public.notification_scheduler_claim('notification-sql-test',10)

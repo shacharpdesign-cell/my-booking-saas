@@ -295,7 +295,9 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $function$
-DECLARE v_limit integer := GREATEST(1,LEAST(COALESCE(p_limit,10),100));
+DECLARE
+  v_limit integer := GREATEST(1,LEAST(COALESCE(p_limit,10),100));
+  v_job public.notification_jobs%ROWTYPE;
 BEGIN
   IF p_worker IS NULL OR char_length(btrim(p_worker))<3 THEN
     RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='Worker identity required';
@@ -308,22 +310,25 @@ BEGIN
     AND claimed_at IS NOT NULL
     AND claimed_at < clock_timestamp()-interval '30 minutes';
 
-  RETURN QUERY
-  WITH due AS (
-    SELECT j.id
+  FOR v_job IN
+    SELECT j.*
     FROM public.notification_jobs j
     WHERE j.status IN ('pending','scheduled','failed')
       AND j.scheduled_at <= clock_timestamp()
       AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= clock_timestamp())
     ORDER BY j.scheduled_at,j.created_at
-    FOR UPDATE SKIP LOCKED
     LIMIT v_limit
-  )
-  UPDATE public.notification_jobs j
-  SET status='processing',claimed_at=clock_timestamp(),claimed_by=btrim(p_worker),updated_at=clock_timestamp()
-  FROM due
-  WHERE j.id=due.id
-  RETURNING j.id,j.event_type,j.deduplication_key,j.payload,j.attempt_count;
+  LOOP
+    UPDATE public.notification_jobs j
+    SET status='processing',claimed_at=clock_timestamp(),claimed_by=btrim(p_worker),updated_at=clock_timestamp()
+    WHERE j.id=v_job.id
+      AND j.status IN ('pending','scheduled','failed');
+
+    IF FOUND THEN
+      RETURN QUERY SELECT v_job.id,v_job.event_type,v_job.deduplication_key,v_job.payload,v_job.attempt_count;
+    END IF;
+  END LOOP;
+  RETURN;
 END;
 $function$;
 

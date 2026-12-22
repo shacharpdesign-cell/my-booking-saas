@@ -4,7 +4,7 @@
 
 ## 1. Implementation status: PARTIAL / LOCAL IMPLEMENTATION COMPLETE
 
-**Recommendation:** NO-GO for hosted Staging; GO for the isolated implementation and local acceptance slice.
+**Recommendation:** NO-GO for hosted Staging and NO-GO for full harness acceptance until the notification scheduler claim assertion passes.
 
 Behavioral Smart Fill implementation is complete for the BARBER code paths: the owner dashboard loads RPC rankings, RPC ranking logic covers behavior, consent and conflicts, synthetic data is isolated, and the migration passed a minimal PostgreSQL syntax/runtime check plus unit/build/lint checks. Hosted Staging acceptance remains blocked because a direct read-only check returned `to_regclass('public.barber_smart_fill_rankings') = missing` and `to_regprocedure('public.barber_smart_fill_rank_customers(uuid)') = missing`.
 
@@ -222,7 +222,8 @@ Remaining blockers:
 - `npm run lint`: passed with 0 warnings after dependency correction.
 - `npx tsc --noEmit --incremental false`: passed.
 - `npm run build`: passed; Next.js compiled and generated 40 static pages.
+- Hosted Staging: blocked; migration objects remain absent and no hosted synthetic owner/dataset/auth browser journey was executed.
 - Minimal PostgreSQL SQL-check: migration completed through `COMMIT`; RPC returned a scored customer row with the full breakdown.
-- Disposable fullstack harness: reached and passed the 180-customer / 1,000-appointment BARBER fixture and ranking test; stopped later on existing notification automation claim `Due notification job was not claimed exactly once`.
+- Disposable fullstack harness: the BARBER migration and 180-customer / 1,000-appointment fixture execute; the runner is currently blocked at `Due notification job was not claimed exactly once` with exit code 1. The assertion and behavioral notification settings were not weakened.
 - Synthetic dataset: exactly 180 customers and exactly 1,000 appointments.
 - Staging: not executed/confirmed; no hosted URL or test account is asserted.
