@@ -214,7 +214,7 @@ Remaining blockers:
 
 **GO / NO-GO:** NO-GO.
 
-**Decision rationale:** local unit tests, lint, TypeScript, production build and disposable migration/RPC checks pass. The complete fullstack harness reaches and passes the BARBER fixture/test slice, then remains stopped by a separate existing notification automation assertion. Hosted Staging still has no migration/function objects, no deployed URL/account evidence and no authenticated refill screenshots. This is insufficient for hosted Staging or production claim.
+**Decision rationale:** local unit tests, lint, TypeScript, production build and disposable migration/RPC checks pass. The notification scheduler was restored exactly to Git revision `8ac4635`; an exact PostgreSQL 17.6 baseline claim test passed first=1, second=0. Independent BARBER setup was stopped by fixture owner rebinding before Playwright, and no authenticated owner screenshots or refill evidence were captured. Hosted Staging still has no migration/function objects or deployed URL/account evidence.
 
 ## 11. Final executable evidence
 
@@ -223,7 +223,8 @@ Remaining blockers:
 - `npx tsc --noEmit --incremental false`: passed.
 - `npm run build`: passed; Next.js compiled and generated 40 static pages.
 - Hosted Staging: blocked; migration objects remain absent and no hosted synthetic owner/dataset/auth browser journey was executed.
+- Authenticated BARBER owner/screenshots/refill: BLOCKED in independent setup at owner/fixture rebinding. Login-only screenshots are not acceptance evidence.
 - Minimal PostgreSQL SQL-check: migration completed through `COMMIT`; RPC returned a scored customer row with the full breakdown.
-- Disposable fullstack harness: the BARBER migration and 180-customer / 1,000-appointment fixture execute; the runner is currently blocked at `Due notification job was not claimed exactly once` with exit code 1. The assertion and behavioral notification settings were not weakened.
+- Disposable fullstack harness: the previous speculative notification changes were removed. No further full harness retry was run. An independent BARBER setup was attempted and stopped before Playwright because the synthetic fixture could not be rebound to the real Auth owner profile; exact blocker: `services.profile_id` null/owner fixture rebinding.
 - Synthetic dataset: exactly 180 customers and exactly 1,000 appointments.
 - Staging: not executed/confirmed; no hosted URL or test account is asserted.

@@ -1,0 +1,24 @@
+2026-12-22 Workstream A/B evidence
+
+WORKSTREAM A - Notification scheduler
+- Last verified Git revision: 8ac4635
+- Speculative implementation loop and fixture changes: reverted.
+- Notification migration and test restored exactly to 8ac4635.
+- Exact baseline PostgreSQL 17.6 targeted test:
+  - scheduled_at <= clock_timestamp(): true
+  - first claim count: 1
+  - status: processing
+  - claimed_by: notification-sql-test
+  - second claim count: 0
+- SKIP LOCKED, due predicate, retry, stale recovery and tenant isolation preserved in the baseline migration.
+- Root cause of previous full harness failure was not resolved; no further full harness retry performed.
+
+WORKSTREAM B - BARBER Smart Fill
+- Independent fullstack runner flag: -SkipNotificationAutomation
+- Real Auth owner provisioning added via local GoTrue admin API.
+- Dedicated authenticated Playwright spec and config added.
+- Independent setup reached fixture owner rebinding, then blocked by:
+  - UPDATE public.services SET profile_id=(SELECT id FROM public.profiles WHERE slug=...) null
+  - null value in services.profile_id
+- No authenticated owner dashboard, rankings screenshots, offer preview or refill screenshots were captured.
+- Hosted Staging not touched.
