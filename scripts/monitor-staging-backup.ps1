@@ -7,8 +7,9 @@ $statusLog=Join-Path $LogDirectory 'staging-backup-status.jsonl'
 $alertLog=Join-Path $LogDirectory 'staging-backup-alerts.jsonl'
 
 try{
-  $backupDirectory='C:\secure-release\staging-independent-backups'
+  $backupDirectory='C:\secure-release\staging-independent-backups-native'
   if(-not (Test-Path -LiteralPath $backupDirectory -PathType Container)){throw 'Independent Staging backup directory missing.'}
+  $statusLog=Join-Path $backupDirectory 'native-backup-status.jsonl'
   $latest=Get-ChildItem -LiteralPath $backupDirectory -Directory -ErrorAction SilentlyContinue|
     Sort-Object Name -Descending|Select-Object -First 1
   if(-not $latest){throw 'No backup run found.'}

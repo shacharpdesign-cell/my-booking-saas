@@ -39,7 +39,10 @@ export async function POST(request){
     }
     const subscriptionId=result.rows[0]?.subscription_id;
     if(!subscriptionId)return json({error:'Authorized management token required.'},401);
-    return json({subscriptionId,activated:true});
+    const response=json({subscriptionId,activated:true});
+    const secure=process.env.NODE_ENV==='production'?'; Secure':'';
+    response.headers.append('Set-Cookie',`mybooking_customer_push=${hash}; HttpOnly; SameSite=Lax; Path=/manage; Max-Age=2592000${secure}`);
+    return response;
   }catch(error){
     if(error?.message?.includes('Authorized booking token required')||error?.message?.includes('Authorized waitlist token required')){
       return json({error:'Authorized management token required.'},401);

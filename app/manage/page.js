@@ -48,10 +48,18 @@ export default function CustomerAppointmentManagement() {
   useEffect(() => {
     let active = true;
     const managementToken = window.location.hash.slice(1);
+    const pushSubscriptionId=new URLSearchParams(window.location.search).get('push');
     tokenRef.current = managementToken;
     queueMicrotask(() => setManagementToken(managementToken));
 
     void (async () => {
+      if(pushSubscriptionId){
+        const response=await fetch('/api/customer-push/resolve-click',{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',cache:'no-store',body:JSON.stringify({subscriptionId:pushSubscriptionId})});
+        const result=await response.json();
+        if(!response.ok)throw new Error(result.error||'קישור ההתראה אינו פעיל. יש לפתוח את הקישור המקורי שקיבלת.');
+        if(result.kind==='appointment'){setAppointment(result.appointment);setAttendanceStatus(result.appointment.attendance_status||'unavailable');return}
+        throw new Error('הצעת המתנה זמינה. יש לפתוח את הקישור המאובטח שקיבלת להשלים אישור.');
+      }
       if (!/^[0-9a-f]{64}$/.test(managementToken)) {
         throw new Error('קישור הניהול חסר או אינו תקין. יש לפתוח את הקישור המלא שקיבלת לאחר קביעת התור.');
       }

@@ -43,7 +43,8 @@ Customer notification activation is optional and occurs only after a successful 
 
 - Subscriptions are bound to the appointment or waitlist management-token hash and tenant profile ID.
 - The browser sends the original management token only to the server route; the server hashes it before database lookup.
-- Notification payloads contain no customer name, phone or appointment attendee details.
+- Notification payloads contain no customer name, phone, management credential or appointment attendee details.
+- Closed-browser clicks use an opaque `subscriptionId` and an HttpOnly token-hash cookie; the server validates both before resolving appointment or waitlist management data.
 - Notification deep links open `/manage` and require the existing secure management credential fragment.
 - Owner and customer push subscriptions use separate tables and channels.
 

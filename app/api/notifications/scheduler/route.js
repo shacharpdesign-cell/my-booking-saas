@@ -85,7 +85,7 @@ export async function POST(request) {
             title:String(detail.payload?.title||'MyBooking'),
             body:String(detail.payload?.body||'עדכון לתור'),
             tag:String(job.deduplication_key||'mybooking-customer'),
-            url:String(detail.payload?.url||'/manage'),
+            url:`/manage?push=${subscription.id}`,
           });
           await queryBookingDatabase(
             `INSERT INTO public.customer_push_delivery_attempts(profile_id,subscription_id,notification_job_id,status,attempt_count,status_code,payload_hash,last_error)

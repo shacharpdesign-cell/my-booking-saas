@@ -28,7 +28,9 @@
 
 - `MyBooking Staging Independent Backup`: registered, daily 02:30, local computer required
 - `MyBooking Staging Independent Backup Monitor`: registered, daily 03:15
-- Scheduled execution remains unvalidated: latest task result code `267014` / `2147946720`; Docker Desktop is session-bound and Windows task execution could not complete independently
+- Docker-dependent task removed
+- Native task `MyBooking Staging Native Backup` registered and triggered
+- Native task result: `1`; JSONL exact blocker: `Native PostgreSQL client tools missing: pg_dump.exe and pg_dumpall.exe are required.`
 - Manual authenticated backup execution succeeded
 - A verified daily run requires an approved Windows logon/session or a separate cloud runner with direct PostgreSQL tooling
 - Monitor manual execution succeeded
