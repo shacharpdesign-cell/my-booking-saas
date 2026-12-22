@@ -2,9 +2,11 @@
 
 ## Repository
 
-- Repository: https://github.com/shacharpdesign-cell/my-booking-saas
+- Primary repository: https://github.com/shacharpdesign-cell/my-booking-saas
 - Owner: `shacharpdesign-cell`
-- Visibility: public
+- Primary repository visibility: public
+- Authorized backup repository: https://github.com/shacharpdesign-cell/my-booking-saas-backup
+- Backup repository visibility: private, verified by authenticated GitHub API
 - Existing remote main tip: `2a9ea01c79e31fc5f0318b4f3b0881324d61fa1
 - Existing backup remote branch: `backup-old-github` at `4055d19d91a8c687d56dc0e25db23bb0cfdf1ffa`
 - Local main at backup checkpoint: `b2c5d99` (14 commits ahead of remote main)
@@ -12,8 +14,8 @@
 ## Checkpoint
 
 - Branch: `checkpoint/morning-billing-20261222`
-- Commit: resolve with `git rev-parse checkpoint/morning-billing-20261222`
-- Subject: `checkpoint: preserve Morning billing and validated product source`
+- Commit: `4ad944c1ab98e98674cc14d43bdbe888570f9b7c`
+- Subject: `checkpoint: complete Web Push, billing and mobile demo release`
 
 The commit covers the current product source, Morning billing domain and adapter, additive billing migration, standalone `sales-demo`, automated tests, documentation and required source assets.
 

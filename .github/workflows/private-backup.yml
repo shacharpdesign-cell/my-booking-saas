@@ -1,0 +1,59 @@
+name: Private source backup
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source snapshot
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify private repository visibility
+        shell: bash
+        env:
+          PRIVATE_BACKUP_TOKEN: ${{ secrets.PRIVATE_BACKUP_TOKEN }}
+        run: |
+          if [ -z "$PRIVATE_BACKUP_TOKEN" ]; then
+            echo "PRIVATE_BACKUP_TOKEN is required" >&2
+            exit 1
+          fi
+          private=$(curl -fsS -H "Authorization: Bearer $PRIVATE_BACKUP_TOKEN" -H 'Accept: application/vnd.github+json' https://api.github.com/repos/shacharpdesign-cell/my-booking-saas-backup | jq -r '.private')
+          test "$private" = "true"
+
+      - name: Configure private backup credential
+        shell: bash
+        env:
+          PRIVATE_BACKUP_TOKEN: ${{ secrets.PRIVATE_BACKUP_TOKEN }}
+        run: |
+          if [ -z "$PRIVATE_BACKUP_TOKEN" ]; then
+            echo "PRIVATE_BACKUP_TOKEN is required" >&2
+            exit 1
+          fi
+          git config --global credential.helper store
+          printf 'https://x-access-token:%s@github.com\n' "$PRIVATE_BACKUP_TOKEN" > "$HOME/.git-credentials"
+          git remote add private-backup https://github.com/shacharpdesign-cell/my-booking-saas-backup.git
+
+      - name: Create and push versioned checkpoint
+        shell: bash
+        run: |
+          branch="checkpoint/$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::12}"
+          git switch -c "$branch"
+          git push private-backup "HEAD:refs/heads/$branch"
+
+      - name: Verify remote SHA
+        shell: bash
+        run: |
+          branch=$(git branch --show-current)
+          local_sha=$(git rev-parse HEAD)
+          remote_sha=$(git ls-remote private-backup "refs/heads/$branch" | cut -f1)
+          test "$local_sha" = "$remote_sha"

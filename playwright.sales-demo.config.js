@@ -23,6 +23,6 @@ export default defineConfig({
     cwd: './sales-demo',
     url: baseURL,
     timeout: 120_000,
-    reuseExistingServer: true,
+    reuseExistingServer: false,
   },
 });
