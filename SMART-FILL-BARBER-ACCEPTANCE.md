@@ -191,13 +191,14 @@ Changed/untracked Smart Fill files:
 
 All four were untracked in the current worktree at report time. Migration status: file exists locally, not applied to hosted Staging.
 
-Current HEAD commit:
+Implementation commit:
 
 ```text
-8ac4635f0e36cb85498607d57155341cb252d7e8
-commit date: 2026-12-22 17:34:29 +0200
-subject: checkpoint: staging release execution evidence
+1d2d580b2f1efb4a6f41290d946a46dba77df100
+subject: Complete barber behavioral Smart Fill implementation
 ```
+
+The implementation commit SHA above is the exact deliverable commit.
 
 ## 10. Remaining limitations and decision
 
