@@ -91,5 +91,6 @@ The captures show the local owner/login surface at `http://127.0.0.1:3188/panel`
 ## Private Backup
 
 Implementation commit: `8b8abc42f1da819e0fc4f0cf3bf7e3724f7bf334`.
+Final verified report/backup SHA: `80cf32c528025f2ff974dc5fe6cff3635ecbf6ba`.
 Private backup branch: `dr-foundation-20261222`.
 The remote backup was updated successfully. No hosted repository or deployment action occurred.
