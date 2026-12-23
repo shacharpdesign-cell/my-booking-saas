@@ -837,6 +837,46 @@ export default function OwnerPanel() {
     } catch {}
   }
 
+  async function decideCancelledSlot(opportunityId, decision, customerId = null) {
+    setGrowthLoading(true);
+    setGrowthMessage('');
+    try {
+      const { data, error } = await getSupabase().rpc('owner_decide_cancelled_slot', {
+        p_opportunity_id: opportunityId,
+        p_decision: decision,
+        p_customer_id: customerId,
+      });
+      if (error) throw error;
+      const result = Array.isArray(data) ? data[0] : data;
+      if (!result?.decision_id) throw new Error('Decision not persisted');
+      setGrowthMessage(decision === 'personal_lock'
+        ? 'הזמן ננעל לשימוש אישי. הצעות פתוחות הוסרו.'
+        : decision === 'automatic_refill'
+          ? 'מילוי אוטומטי נבחר לשעה שהתפנתה.'
+          : decision === 'manual_refill'
+            ? 'בחירת לקוח ממומלץ נבחרה לשעה שהתפנתה.'
+            : 'השעה נשארה פתוחה להזמנה רגילה.');
+      await generateSmartFill();
+    } catch (error) {
+      setGrowthMessage(error?.message === 'Slot is locked for personal use'
+        ? 'אין אפשרות להזמין את השעה המנעלת.'
+        : 'לא ניתן לשמור את החלטת ביטול השעה כרגע.');
+    } finally {
+      setGrowthLoading(false);
+    }
+  }
+
+  async function reopenCancelledSlot(opportunityId) {
+    try {
+      const { error } = await getSupabase().rpc('owner_reopen_cancelled_slot', { p_opportunity_id: opportunityId });
+      if (error) throw error;
+      setGrowthMessage('השעה נפתחה מחדש להזמנה.');
+      await generateSmartFill();
+    } catch {
+      setGrowthMessage('לא ניתן לפתוח מחדש את השעה כרגע.');
+    }
+  }
+
   async function prepareWhatsApp(opportunity, customer) {
     const normalized = normalizeIsraeliPhone(customer?.phone || '');
     if (!normalized) {
@@ -1063,11 +1103,20 @@ export default function OwnerPanel() {
       accent_color: values.accentColor,
       logo_url: values.logoUrl || null,
       cover_url: values.coverUrl || null,
+      gallery: values.galleryUrls || [],
       description: values.description || null,
       published_at: values.published ? new Date().toISOString() : null,
     };
     const { error } = await supabase.from('appearance_settings').upsert(payload, { onConflict:'profile_id' });
     if (error) throw error;
+    const { error: profileError } = await supabase.from('profiles').update({
+      accent_color: values.accentColor,
+      logo_url: values.logoUrl || null,
+      cover_url: values.coverUrl || null,
+      business_description: values.description || null,
+      google_review_url: values.googleReviewUrl || null,
+    }).eq('id', business.id);
+    if (profileError) throw profileError;
   }
 
   async function requestCustomerDataAction(type, details) {
@@ -1735,10 +1784,22 @@ export default function OwnerPanel() {
                                 <p className="mt-1 text-xs text-[#806c6e]">ערך משוער לפי מחירון: {opportunity.estimated_value ? formatCurrency(Number(opportunity.estimated_value)) : 'לא זמין'} · מצב: {opportunity.opportunity_status}</p>
                               </div>
                               <div className="flex flex-wrap gap-2">
-                                <button type="button" onClick={() => updateRecommendationAction(opportunity,'snoozed')} className="rounded-lg border border-[#cdbdad] px-3 py-2 text-xs font-medium text-[#704454]">דחייה זמנית</button>
-                                <button type="button" onClick={() => updateRecommendationAction(opportunity,'dismissed')} className="rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454]">התעלמות</button>
-                                <button type="button" onClick={() => updateRecommendationAction(opportunity,'completed')} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">סימון כהושלם</button>
-                                <button type="button" onClick={() => createOfferLink(opportunity)} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">יצירת קישור הצעה</button>
+                                {opportunity.opportunity_type==='cancelled_slot' ? (
+                                  <>
+                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'automatic_refill')} className="rounded-lg bg-[#315145] px-3 py-2 text-xs font-semibold text-white">מילוי אוטומטי</button>
+                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'manual_refill')} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">מילוי ידני לפי דירוג</button>
+                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'regular_booking')} className="rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454]">פתוח להזמנה רגילה</button>
+                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'personal_lock')} className="rounded-lg border border-[#b57668] px-3 py-2 text-xs font-medium text-[#7d433f]">נעילה לשימוש אישי</button>
+                                    <button type="button" onClick={() => void reopenCancelledSlot(opportunity.opportunity_id)} className="rounded-lg px-3 py-2 text-xs font-medium text-[#704454] underline underline-offset-4">פתיחה מחדש</button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button type="button" onClick={() => updateRecommendationAction(opportunity,'snoozed')} className="rounded-lg border border-[#cdbdad] px-3 py-2 text-xs font-medium text-[#704454]">דחייה זמנית</button>
+                                    <button type="button" onClick={() => updateRecommendationAction(opportunity,'dismissed')} className="rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454]">התעלמות</button>
+                                    <button type="button" onClick={() => updateRecommendationAction(opportunity,'completed')} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">סימון כהושלם</button>
+                                    <button type="button" onClick={() => createOfferLink(opportunity)} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">יצירת קישור הצעה</button>
+                                  </>
+                                )}
                               </div>
                             </div>
                             {barberRankings.length > 0 && (

@@ -7,6 +7,7 @@ import davidHemoLogo from '../../logos/David Hemo.png';
 import TrainerModule from '../ui/TrainerModule';
 import PwaCustomerPushControls from '../ui/PwaCustomerPushControls';
 import { getBusinessModule } from '../../lib/businessModules.mjs';
+import { createGoogleCalendarUrl, createIcsEvent } from '../../lib/tenPhaseDomains.mjs';
 
 export default function BusinessProfile({ params }) {
   const resolvedParams = use(params); const slug = resolvedParams?.slug;
@@ -361,6 +362,17 @@ export default function BusinessProfile({ params }) {
                 <span className="mx-auto grid size-14 place-items-center rounded-full bg-[#edf2e9] text-xl font-semibold text-[#59704c]" aria-hidden="true">✓</span>
                 <h3 className="mt-4 text-xl font-semibold text-[#4c2031]">התור נקבע בהצלחה</h3>
                 <p className="mt-2 text-sm text-[#806d70]">{selectedService?.name} · {selectedDate} · {selectedTime}</p>
+                {selectedDate && selectedTime && (() => {
+                  const start = new Date(`${selectedDate}T${selectedTime}:00+02:00`);
+                  const end = new Date(start.getTime()+Number(selectedService?.duration_minutes||60)*60000);
+                  const title = `${business?.business_name||'MyBooking'} · ${selectedService?.name||'תור'}`;
+                  const googleUrl = createGoogleCalendarUrl({title,address:business?.address||'',start:start.toISOString(),end:end.toISOString()});
+                  const ics = createIcsEvent({uid:managementToken||`booking-${selectedDate}-${selectedTime}`,title,address:business?.address||'',start:start.toISOString(),end:end.toISOString()});
+                  return <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <a href={googleUrl} target="_blank" rel="noreferrer" className="min-h-11 rounded-xl border border-[#d9c8bd] px-4 py-3 text-xs font-bold text-[#603143]">הוספה ל־Google Calendar</a>
+                    <a href={`data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`} download="mybooking-appointment.ics" className="min-h-11 rounded-xl border border-[#d9c8bd] px-4 py-3 text-xs font-bold text-[#603143]">הורדת ICS</a>
+                  </div>;
+                })()}
                 {managementToken && (
                   <div className="mt-5 rounded-xl border border-[#eadbd2] bg-[#faf6f2] p-4 text-right">
                     <p className="text-sm font-semibold text-[#4b2733]">קישור לניהול התור</p>

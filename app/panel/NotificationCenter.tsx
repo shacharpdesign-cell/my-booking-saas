@@ -62,6 +62,26 @@ export default function NotificationCenter({ onNavigate }: { onNavigate: (view:s
     if (!markError) setRows(current=>current.map(row=>({...row,is_read:true})));
   }
 
+  async function decideCancellation(row:NotificationRow, decision:'automatic_refill'|'manual_refill'|'regular_booking'|'personal_lock') {
+    const opportunityId = typeof row.payload?.opportunity_id === 'string' ? row.payload.opportunity_id : null;
+    if (!opportunityId) {
+      await resolve(row.id,'completed');
+      return;
+    }
+    const { error } = await getSupabase().rpc('owner_decide_cancelled_slot',{p_opportunity_id:opportunityId,p_decision:decision,p_customer_id:null});
+    if (!error) await resolve(row.id,'completed');
+  }
+
+  async function reopenCancellation(row:NotificationRow) {
+    const opportunityId = typeof row.payload?.opportunity_id === 'string' ? row.payload.opportunity_id : null;
+    if (!opportunityId) return;
+    const { error } = await getSupabase().rpc('owner_reopen_cancelled_slot',{p_opportunity_id:opportunityId});
+    if (!error) {
+      await resolve(row.id,'completed');
+      setRows(current=>current.map(item=>item.id===row.id?{...item,operational_status:'resolved',is_read:true,resolved_at:new Date().toISOString()}:item));
+    }
+  }
+
   function navigate(row:NotificationRow) {
     void markRead(row.id);
     if (row.link_type==='appointment') onNavigate('calendar',row.link_reference||undefined);
@@ -139,11 +159,11 @@ export default function NotificationCenter({ onNavigate }: { onNavigate: (view:s
                 </button>
                 <div className="flex shrink-0 flex-col gap-2">
                   {(row.operational_status==='open'||!row.operational_status)&&row.event_type==='appointment_cancelled'&&<>
-                    <button type="button" onClick={()=>navigate(row)} className="min-h-11 rounded-xl bg-[#315145] px-3 text-xs font-bold text-white">Smart Fill אוטומטי</button>
-                    <button type="button" onClick={()=>navigate(row)} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">בחירת לקוח</button>
-                    <button type="button" onClick={()=>void resolve(row.id,'completed')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">השאר פינוי פתוח</button>
-                    <button type="button" disabled className="min-h-11 rounded-xl border border-[#ddd4cd] px-3 text-xs font-semibold text-[#9b8d8b] opacity-60">נעל לזמן אישי · אינו זמין</button>
-                    <button type="button" disabled className="min-h-11 rounded-xl border border-[#ddd4cd] px-3 text-xs font-semibold text-[#9b8d8b] opacity-60">נעל לזמן אישי · אינו זמין</button>
+                    <button type="button" onClick={()=>void decideCancellation(row,'automatic_refill')} className="min-h-11 rounded-xl bg-[#315145] px-3 text-xs font-bold text-white">מילוי אוטומטי</button>
+                    <button type="button" onClick={()=>void decideCancellation(row,'manual_refill')} className="min-h-11 rounded-xl border border-[#b8c8b6] px-3 text-xs font-semibold text-[#315145]">מילוי ידני</button>
+                    <button type="button" onClick={()=>void decideCancellation(row,'regular_booking')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">פתוח להזמנה רגילה</button>
+                    <button type="button" onClick={()=>void decideCancellation(row,'personal_lock')} className="min-h-11 rounded-xl border border-[#b57668] px-3 text-xs font-semibold text-[#7d433f]">נעילה אישית</button>
+                    <button type="button" onClick={()=>void reopenCancellation(row)} className="min-h-11 rounded-xl px-3 text-xs font-semibold text-[#603143] underline underline-offset-4">פתיחה מחדש</button>
                   </>}
                   {(row.operational_status==='open'||!row.operational_status)&&row.event_type!=='appointment_cancelled'&&<button type="button" onClick={()=>navigate(row)} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">פתיחת פרטים</button>}
                 </div>
