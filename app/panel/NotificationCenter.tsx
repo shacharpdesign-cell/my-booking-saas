@@ -73,7 +73,7 @@ export default function NotificationCenter({ onNavigate }: { onNavigate: (view:s
   const unread = rows.filter(row=>!row.is_read).length;
   return (
     <section className="space-y-5" aria-labelledby="notification-center-heading">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="flex items-end justify-between gap-3">
         <div>
           <p className="text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">התראות</p>
           <h2 id="notification-center-heading" className="mt-1 text-[25px] font-semibold text-[#4c2031] sm:text-[28px]">מרכז ההתראות</h2>
@@ -81,7 +81,7 @@ export default function NotificationCenter({ onNavigate }: { onNavigate: (view:s
         <button type="button" onClick={()=>void markAll()} disabled={unread===0} className="min-h-11 rounded-xl border border-[#d9c8bd] px-4 py-2 text-xs font-semibold text-[#603143] disabled:opacity-50">סימון הכול כנקרא</button>
       </header>
 
-      <div className="grid gap-2 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-3 lg:grid-cols-3">
         <label htmlFor="notification-event-filter" className="grid gap-1 text-xs font-semibold text-[#755f64]">סוג אירוע
           <select id="notification-event-filter" value={eventFilter} onChange={event=>setEventFilter(event.target.value)} className="min-h-11 rounded-xl border border-[#dfcfc5] bg-white px-3 py-2 text-sm">
             <option value="">כל ההתראות</option>
@@ -111,6 +111,14 @@ export default function NotificationCenter({ onNavigate }: { onNavigate: (view:s
       {error && <p role="alert" className="rounded-2xl border border-[#e7c8c3] bg-[#fff5f2] p-5 text-sm text-[#843e47]">{error}</p>}
       {!loading&&!error&&rows.length===0 && <p className="rounded-2xl border border-dashed border-[#d9c8bd] bg-[#fffdfa] px-5 py-10 text-center text-sm text-[#846f70]">אין התראות קיימות.</p>}
 
+      {!loading&&!error&&rows.length>0&&(
+        <div className="grid grid-cols-3 gap-2">
+          <div className="border-r-4 border-[#b77669] px-3 py-2"><p className="text-[10px] text-[#806d70]">דורש טיפול</p><p className="mt-1 text-xl font-bold">{rows.filter(row=>row.operational_status==='open'||!row.operational_status).length}</p></div>
+          <div className="border-r-4 border-[#94a78d] px-3 py-2"><p className="text-[10px] text-[#806d70]">עדכונים</p><p className="mt-1 text-xl font-bold">{rows.filter(row=>row.operational_status==='resolved'&&row.event_type==='owner_notification').length}</p></div>
+          <div className="border-r-4 border-[#d0c1b8] px-3 py-2"><p className="text-[10px] text-[#806d70]">טופל</p><p className="mt-1 text-xl font-bold">{rows.filter(row=>row.operational_status==='resolved').length}</p></div>
+        </div>
+      )}
+
       <div className="space-y-3">
         {rows.map(row=>{
           const payload=row.payload||{};
@@ -130,8 +138,14 @@ export default function NotificationCenter({ onNavigate }: { onNavigate: (view:s
                   <time className="mt-2 block text-[10px] text-[#9a8076]" dateTime={row.created_at}>{new Intl.DateTimeFormat('he-IL',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jerusalem'}).format(new Date(row.created_at))}</time>
                 </button>
                 <div className="flex shrink-0 flex-col gap-2">
-                  {!row.is_read&&<button type="button" onClick={()=>void markRead(row.id)} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">סימון נקרא</button>}
-                  {(row.operational_status==='open'||!row.operational_status)&&<button type="button" onClick={()=>void resolve(row.id,'completed')} className="min-h-11 rounded-xl bg-[#315145] px-3 text-xs font-bold text-white">סיום טיפול</button>}
+                  {(row.operational_status==='open'||!row.operational_status)&&row.event_type==='appointment_cancelled'&&<>
+                    <button type="button" onClick={()=>navigate(row)} className="min-h-11 rounded-xl bg-[#315145] px-3 text-xs font-bold text-white">Smart Fill אוטומטי</button>
+                    <button type="button" onClick={()=>navigate(row)} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">בחירת לקוח</button>
+                    <button type="button" onClick={()=>void resolve(row.id,'completed')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">השאר פינוי פתוח</button>
+                    <button type="button" disabled className="min-h-11 rounded-xl border border-[#ddd4cd] px-3 text-xs font-semibold text-[#9b8d8b] opacity-60">נעל לזמן אישי · אינו זמין</button>
+                    <button type="button" disabled className="min-h-11 rounded-xl border border-[#ddd4cd] px-3 text-xs font-semibold text-[#9b8d8b] opacity-60">נעל לזמן אישי · אינו זמין</button>
+                  </>}
+                  {(row.operational_status==='open'||!row.operational_status)&&row.event_type!=='appointment_cancelled'&&<button type="button" onClick={()=>navigate(row)} className="min-h-11 rounded-xl border border-[#dfcfc5] px-3 text-xs font-semibold text-[#603143]">פתיחת פרטים</button>}
                 </div>
               </div>
             </article>

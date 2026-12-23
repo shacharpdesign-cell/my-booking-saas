@@ -174,7 +174,9 @@ export default function NotificationCenter({ business, setTab, setSelectedDate, 
         <div className="rounded-lg border border-[#cad8c6] bg-[#f7faf5] p-3"><p className="text-[11px] text-[#48634b]">טופלו</p><p className="mt-1 text-xl font-black">{resolvedCount}</p></div>
       </div>
 
-      <div className="grid gap-2 rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-3 md:grid-cols-3">
+      <details className="rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-3">
+        <summary className="min-h-11 cursor-pointer px-2 py-3 text-sm font-bold text-[#603143]">מסננים</summary>
+      <div className="mt-2 grid gap-2 md:grid-cols-3">
         <select aria-label="סינון קבוצה" value={filter} onChange={(event)=>setFilter(event.target.value)} className="min-h-11 rounded-lg border border-[#dfcfc5] px-3 text-sm"><option value="all">כל ההתראות</option><option value="attention">דורשות טיפול</option><option value="unread">לא נקראו</option><option value="resolved">תפוּלו</option></select>
         <select aria-label="סינון סוג התראה" value={typeFilter} onChange={(event)=>setTypeFilter(event.target.value)} className="min-h-11 rounded-lg border border-[#dfcfc5] px-3 text-sm"><option value="all">כל סוגי ההתראות</option>{visibleTypes.map((type)=><option key={type} value={type}>{TYPE_LABELS[type]||type}</option>)}</select>
         <select aria-label="סינון תקופה" value={dateFilter} onChange={(event)=>setDateFilter(event.target.value)} className="min-h-11 rounded-lg border border-[#dfcfc5] px-3 text-sm"><option value="all">כל התאריכים</option><option value="today">היום</option><option value="week">7 ימים אחרונים</option><option value="month">30 ימים אחרונים</option></select>
@@ -184,6 +186,7 @@ export default function NotificationCenter({ business, setTab, setSelectedDate, 
         </label>
         <button type="button" onClick={resetFilters} className="min-h-11 rounded-lg border border-[#dfcfc5] px-3 text-xs font-bold md:col-span-3">ניקוי מסננים</button>
       </div>
+      </details>
 
       {notifications.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[#d9c8bd] p-8 text-center text-sm text-[#755f64]">אין התראות התואמות למסננים.</p>
@@ -210,8 +213,13 @@ export default function NotificationCenter({ business, setTab, setSelectedDate, 
                           <p className="mt-2 text-xs font-bold text-[#315848]">{actionLabel(item)}</p>
                         </button>
                         <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end">
-                          {!item.read&&<button type="button" onClick={()=>markRead(item.id)} className="min-h-10 rounded-lg border border-[#dfcfc5] px-3 text-xs font-bold">סימון נקראה</button>}
-                          {unresolved&&<button type="button" onClick={()=>resolveNotification(item.id)} className="min-h-10 rounded-lg bg-[#315145] px-3 text-xs font-bold text-white">סמן כטופל</button>}
+                          {item.type==='cancellation'&&unresolved&&<>
+                            <button type="button" onClick={()=>openNotification(item)} className="min-h-10 rounded-lg bg-[#315145] px-3 text-xs font-bold text-white">Smart Fill אוטומטי</button>
+                            <button type="button" onClick={()=>openNotification(item)} className="min-h-10 rounded-lg border border-[#dfcfc5] px-3 text-xs font-bold">בחירת לקוח</button>
+                            <button type="button" onClick={()=>resolveNotification(item.id)} className="min-h-10 rounded-lg border border-[#9ab0a0] px-3 text-xs font-bold">השאר פינוי פתוח</button>
+                            <button type="button" onClick={()=>resolveNotification(item.id)} className="min-h-10 rounded-lg border border-[#dfcfc5] px-3 text-xs font-bold">נעל לזמן אישי</button>
+                          </>}
+                          {item.type!=='cancellation'&&unresolved&&<button type="button" onClick={()=>openNotification(item)} className="min-h-10 rounded-lg border border-[#dfcfc5] px-3 text-xs font-bold">פתיחת פרטים</button>}
                         </div>
                       </div>
                     </article>
