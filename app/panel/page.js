@@ -31,6 +31,8 @@ async function hashManagementToken(token) {
 }
 
 function jerusalemDateKey(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
   const parts = new Intl.DateTimeFormat('en-CA', {
     year: 'numeric', month: '2-digit', day: '2-digit', timeZone: JERUSALEM_TIME_ZONE,
   }).formatToParts(value);
