@@ -1,0 +1,13 @@
+import fs from 'node:fs';
+import { chromium } from '@playwright/test';
+const credentials=Object.fromEntries(fs.readFileSync('C:\\secure-release\\isolated-beauty-browser-owner.txt','utf8').trim().split(/\r?\n/).map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)]}));
+const browser=await chromium.launch({headless:true});
+const context=await browser.newContext({viewport:{width:390,height:844}});
+const page=await context.newPage();
+await page.goto('http://127.0.0.1:3188/',{waitUntil:'networkidle'});await page.getByLabel('כתובת אימייל').fill(credentials.Email);await page.getByLabel('סיסמה').fill(credentials.Password);await page.getByRole('button',{name:'התחברות',exact:true}).click();await page.waitForURL(/\/panel$/,{timeout:15000});await page.waitForTimeout(1200);
+await page.getByLabel('מתאריך').fill('2026-12-25').catch(()=>{});
+await page.getByRole('button',{name:'יום הבא',exact:true}).click().catch(()=>{});
+await page.waitForTimeout(1200);
+await page.screenshot({path:'test-results/beauty-real-owner-calendar-mobile.png',fullPage:true});
+console.log(JSON.stringify({url:page.url(),body:(await page.locator('body').innerText()).slice(0,1800)},null,2));
+await browser.close();
