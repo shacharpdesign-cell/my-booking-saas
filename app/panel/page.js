@@ -18,8 +18,15 @@ import { isSecureStudioLumaDemoOwner } from '../../lib/demoOwnerAuthorization.mj
 import { buildBookingWhatsAppMessage, buildWhatsAppUrl, normalizeIsraeliPhone } from '../../lib/whatsapp.mjs';
 import { calculateAnalytics } from '../../lib/smartGrowth.mjs';
 import CustomerMigrationPanel from './CustomerMigrationPanel';
-
-const JERUSALEM_TIME_ZONE = 'Asia/Jerusalem';
+import {
+  JERUSALEM_TIME_ZONE,
+  dateKeyAtNoon,
+  formatJerusalemDate,
+  formatJerusalemTime,
+  jerusalemDateKey,
+  shiftDateKey,
+  weekStarting,
+} from '../../lib/panelDateFormatting.mjs';
 
 function createManagementToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -31,44 +38,6 @@ async function hashManagementToken(token) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function jerusalemDateKey(value) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (!Number.isFinite(date.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    year: 'numeric', month: '2-digit', day: '2-digit', timeZone: JERUSALEM_TIME_ZONE,
-  }).formatToParts(value);
-  const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${fields.year}-${fields.month}-${fields.day}`;
-}
-
-function shiftDateKey(dateKey, days) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day + days, 12));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
-}
-
-function dateKeyAtNoon(dateKey) {
-  return new Date(`${dateKey}T12:00:00Z`);
-}
-
-function weekStarting(dateKey) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day, 12));
-  return shiftDateKey(dateKey, -date.getUTCDay());
-}
-
-function formatJerusalemDate(dateKey, options) {
-  return new Intl.DateTimeFormat('he-IL', {
-    ...options,
-    timeZone: 'UTC',
-  }).format(dateKeyAtNoon(dateKey));
-}
-
-function formatJerusalemTime(instant) {
-  return new Intl.DateTimeFormat('he-IL', {
-    hour: '2-digit', minute: '2-digit', hour12: false, timeZone: JERUSALEM_TIME_ZONE,
-  }).format(new Date(instant));
-}
 
 function appointmentDuration(appointment) {
   const minutes = Math.round((new Date(appointment.end_time).getTime() - new Date(appointment.start_time).getTime()) / 60000);
@@ -1278,7 +1247,7 @@ export default function OwnerPanel() {
       {id:'calendar',label:'יומן',glyph:'▦'},
       {id:'customers',label:'לקוחות',glyph:'◉'},
       {id:'notifications',label:'התראות',glyph:'◌'},
-      {id:'business',label:'עוד',glyph:'⋯'},
+      {id:'more',label:'עוד',glyph:'⋯'},
     ];
     return (mobile?mobileItems:desktopItems).map(item=>(
     <button
@@ -1426,6 +1395,14 @@ export default function OwnerPanel() {
             </aside>
 
             <div className="order-1 min-w-0 lg:order-1">
+              {activeView === 'more' && (
+                <section className="space-y-4">
+                  <header><p className="text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">פעולות משניות</p><h2 className="mt-1 text-[25px] font-semibold text-[#4c2031]">עוד</h2></header>
+                  <div className="grid grid-cols-2 gap-3">
+                    {[['smart-fill','Smart Fill','✦'],['services',['beauty','wellness'].includes(business?.business_type)?'טיפולים':'שירותים','◷'],['waitlist','רשימת המתנה','◇'],['business','העסק שלי','⌂']].map(([id,label,glyph])=><button key={id} type="button" onClick={()=>setActiveView(id)} className="min-h-24 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4 text-right"><span className="block text-xl" aria-hidden="true">{glyph}</span><strong className="mt-3 block text-sm">{label}</strong></button>)}
+                  </div>
+                </section>
+              )}
               {activeView === 'home' && (
                 <section className="space-y-5">
                   <header><p className="text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">סקירה יומית</p><h2 className="mt-1 text-[25px] font-semibold text-[#4c2031] sm:text-[28px]">הבית שלי</h2></header>
@@ -2003,7 +1980,13 @@ export default function OwnerPanel() {
               {activeView === 'notifications' && (
                 <NotificationCenter onNavigate={(view, reference) => {
                   setActiveView(view);
-                  if (reference) setSelectedDate(reference);
+                  if (!reference) return;
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(reference)) {
+                    setSelectedDate(reference);
+                    return;
+                  }
+                  const linkedAppointment = appointments.find(appointment => appointment.id === reference);
+                  if (linkedAppointment) setSelectedDate(jerusalemDateKey(new Date(linkedAppointment.start_time)));
                 }} />
               )}
 
