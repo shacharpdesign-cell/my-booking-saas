@@ -495,7 +495,13 @@ export default function OwnerPanel() {
         if (!opportunitiesResult.error) {
           const opportunities = opportunitiesResult.data || [];
           setGrowthOpportunities(opportunities);
-          if (business?.business_type === 'barber') void loadBarberSmartFillRankings(opportunities);
+          if (['barber','beauty'].includes(business?.business_type)) {
+            const rpcName=business?.business_type==='beauty'?'beauty_smart_fill_rank_customers':'barber_smart_fill_rank_customers';
+            void Promise.all(opportunities.map(async opportunity=>{
+              const result=await supabase.rpc(rpcName,{p_opportunity_id:opportunity.opportunity_id});
+              return [opportunity.opportunity_id,result.error?[]:(result.data||[])];
+            })).then(entries=>setBarberSmartFillRankings(Object.fromEntries(entries))).catch(()=>{});
+          }
         }
         if (!actionsResult.error) setRecommendationActions((actionsResult.data || []).map(action => ({
           opportunityId: action.opportunity_id,
@@ -811,14 +817,15 @@ export default function OwnerPanel() {
     if (index > 0) setBookingStep(bookingSteps[index - 1].id);
   }
 
-  async function loadBarberSmartFillRankings(opportunities) {
+  async function loadBehavioralSmartFillRankings(opportunities) {
     if (!opportunities?.length) {
       setBarberSmartFillRankings({});
       return;
     }
     const supabase = getSupabase();
     const entries = await Promise.all(opportunities.map(async (opportunity) => {
-      const { data, error } = await supabase.rpc('barber_smart_fill_rank_customers', {
+      const rpcName=business?.business_type==='beauty'?'beauty_smart_fill_rank_customers':'barber_smart_fill_rank_customers';
+      const { data, error } = await supabase.rpc(rpcName, {
         p_opportunity_id: opportunity.opportunity_id,
       });
       return [opportunity.opportunity_id, error ? [] : (data || [])];
@@ -842,7 +849,7 @@ export default function OwnerPanel() {
       setGrowthRequests(requestsResult.data || []);
       const opportunities = opportunitiesResult.data || [];
       setGrowthOpportunities(opportunities);
-      if (business?.business_type === 'barber') await loadBarberSmartFillRankings(opportunities);
+      if (['barber','beauty'].includes(business?.business_type)) await loadBehavioralSmartFillRankings(opportunities);
       setGrowthMessage(`זוהו ${Number(data)||0} הזדמנויות חדשות.`);
     } catch {
       setGrowthMessage('לא ניתן ליצור המלצות כרגע. בדקו שהבקשות והעותקים זמינים לעסק.');
@@ -1247,6 +1254,7 @@ export default function OwnerPanel() {
   }
 
   const navigation = [
+    { id: 'home', label: 'בית', glyph: '⌂' },
     { id: 'calendar', label: 'יומן', glyph: '▦' },
     { id: 'notifications', label: 'התראות', glyph: '◌' },
     { id: 'customers', label: 'לקוחות', glyph: '◉' },
@@ -1263,7 +1271,16 @@ export default function OwnerPanel() {
     style: 'currency', currency: 'ILS', maximumFractionDigits: 0,
   }).format(value);
 
-  const navigationItems = (mobile = false) => navigation.map(item => (
+  const navigationItems = (mobile = false) => {
+    const desktopItems=navigation;
+    const mobileItems=[
+      {id:'home',label:'בית',glyph:'⌂'},
+      {id:'calendar',label:'יומן',glyph:'▦'},
+      {id:'customers',label:'לקוחות',glyph:'◉'},
+      {id:'notifications',label:'התראות',glyph:'◌'},
+      {id:'business',label:'עוד',glyph:'⋯'},
+    ];
+    return (mobile?mobileItems:desktopItems).map(item=>(
     <button
       key={item.id}
       type="button"
@@ -1277,7 +1294,8 @@ export default function OwnerPanel() {
       <span className={`${mobile ? 'text-lg' : 'grid size-8 place-items-center rounded-lg bg-white/70 text-lg'} leading-none`} aria-hidden="true">{item.glyph}</span>
       <span className={mobile ? 'text-[10px]' : 'text-sm'}>{item.label}</span>
     </button>
-  ));
+    ));
+  };
 
   const bookingLinkCard = business && (
     <section className="rounded-2xl border border-[#e8d8ce] bg-[#fffdfa] p-4 shadow-[0_8px_24px_rgba(75,38,46,0.06)]">
@@ -1408,6 +1426,18 @@ export default function OwnerPanel() {
             </aside>
 
             <div className="order-1 min-w-0 lg:order-1">
+              {activeView === 'home' && (
+                <section className="space-y-5">
+                  <header><p className="text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">סקירה יומית</p><h2 className="mt-1 text-[25px] font-semibold text-[#4c2031] sm:text-[28px]">הבית שלי</h2></header>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <button type="button" onClick={()=>setActiveView('calendar')} className="rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-4 text-right"><p className="text-xs text-[#806d70]">היום</p><p className="mt-2 text-2xl font-bold">{appointments.filter(a=>jerusalemDateKey(new Date(a.start_time))===todayDate&&a.status!=='cancelled').length}</p></button>
+                    <button type="button" onClick={()=>setActiveView('notifications')} className="rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-4 text-right"><p className="text-xs text-[#806d70]">דורש טיפול</p><p className="mt-2 text-2xl font-bold">{unreadNotifications}</p></button>
+                    <button type="button" onClick={()=>setActiveView('smart-fill')} className="rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-4 text-right"><p className="text-xs text-[#806d70]">Smart Fill</p><p className="mt-2 text-2xl font-bold">{growthOpportunities.filter(o=>o.opportunity_status!=='dismissed').length}</p></button>
+                    <button type="button" onClick={()=>setActiveView('calendar')} className="rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-4 text-right"><p className="text-xs text-[#806d70]">ביטולים</p><p className="mt-2 text-2xl font-bold">{dashboardCancelled.length}</p></button>
+                  </div>
+                  <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5"><h3 class="text-sm font-bold">התור הקרוב</h3>{dashboardAppointments.filter(a=>a.status==='scheduled').sort((a,b)=>new Date(a.start_time)-new Date(b.start_time))[0] ? (()=>{const next=dashboardAppointments.filter(a=>a.status==='scheduled').sort((a,b)=>new Date(a.start_time)-new Date(b.start_time))[0];return <button type="button" onClick={()=>setActiveView('calendar')} className="mt-3 w-full rounded-xl border border-[#eadbd2] p-4 text-right"><p className="text-sm font-bold">{next.customer_name}</p><p className="mt-1 text-xs text-[#806d70]">{formatJerusalemTime(next.start_time)} · {serviceById.get(next.service_id)?.name||'שירות'}</p></button>})():<p className="mt-2 text-xs text-[#806d70]">אין תור קרוב במיקוד הנוכחי.</p>}</section>
+                </section>
+              )}
               {activeView === 'calendar' && (
                 <div className="space-y-6">
                   <section aria-label="סיכום העסק" className="space-y-3">
@@ -1808,7 +1838,7 @@ export default function OwnerPanel() {
                         return true;
                       }).map(opportunity => {
                         const service = opportunity.service_id ? serviceById.get(opportunity.service_id) : null;
-                        const barberRankings = business?.business_type === 'barber'
+                        const barberRankings = ['barber','beauty'].includes(business?.business_type)
                           ? (barberSmartFillRankings[opportunity.opportunity_id] || [])
                           : [];
                         const eligible = barberRankings.length > 0

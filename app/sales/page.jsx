@@ -20,22 +20,7 @@ const industries = [
     accent: '#806858',
     image: 'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=1200&q=88',
   },
-  {
-    id: 'wellness',
-    name: 'רפואה משלימה',
-    english: 'Complementary Medicine',
-    description: 'טיפולי איזון, שיאצו, דיקור וגישה הוליסטית בקביעת תור מדויקת.',
-    accent: '#5f765f',
-    image: 'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?auto=format&fit=crop&w=1200&q=88',
-  },
-  {
-    id: 'fit',
-    name: 'סטודיו פיטנס קבוצתי',
-    english: 'Group Fitness Studio',
-    description: 'לוח שיעורים, קיבולת עצמאית לנרשמים ודשבורד תפוסה.',
-    accent: '#c9f34a',
-    image: 'https://images.unsplash.com/photo-1534258936925-c58bed479fcb?auto=format&fit=crop&w=1200&q=88',
-  },
+
 ];
 
 export default function SalesLanding() {

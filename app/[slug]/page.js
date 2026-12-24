@@ -444,6 +444,14 @@ export default function BusinessProfile({ params }) {
                     className="w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none transition focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]"
                   />
                   <p id="booking-date-help" className="mt-1.5 text-xs leading-5 text-[#8b777a]">ניתן לבחור תאריך או להשתמש בקיצור למטה.</p>
+                  <button type="button" onClick={async()=>{
+                    if(!business||!selectedService)return;
+                    for(let offset=0;offset<14;offset++){
+                      const date=addJerusalemDays(offset);
+                      const {data,error}=await getSupabase().rpc('public_available_slots_safe',{p_slug:business.slug,p_service_id:selectedService.id,p_local_date:date});
+                      if(!error&&Array.isArray(data)&&data.length>0){setSelectedDate(date);setSelectedTime('');setSlotAttempt(value=>value+1);break;}
+                    }
+                  }} className="mt-2.5 min-h-11 w-full rounded-xl border border-[#d6c0b4] bg-[#fffdfa] px-3 py-2 text-xs font-bold text-[#603143]">התור הקרוב ביותר</button>
                   <div className="mt-2.5 grid grid-cols-3 gap-2">
                     {dateShortcuts.map(shortcut => (
                       <button

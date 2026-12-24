@@ -8,8 +8,6 @@ import styles from './page.module.css';
 const industries = [
   { id:'barber', name:'מספרה וספרות', english:'BARBER', description:'ניהול תורים, לקוחות וחזרת לקוחות.', ownerLabel:'ניהול יומן המספרה', customerLabel:'הזמנת תספורת', image:'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=900&q=88' },
   { id:'beauty', name:'יופי וקוסמטיקה', english:'BEAUTY', description:'טיפולים, זמינות והמלצות חכמות.', ownerLabel:'ניהול קליניקת היופי', customerLabel:'קביעת טיפול', image:'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=900&q=88' },
-  { id:'wellness', name:'רפואה משלימה', english:'WELLNESS', description:'קביעת טיפול וחוויה אישית ללקוח.', ownerLabel:'ניהול הקליניקה', customerLabel:'הזמנת פגישה', image:'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?auto=format&fit=crop&w=900&q=88' },
-  { id:'fit', name:'סטודיו פיטנס קבוצתי', english:'FITNESS', description:'שיעורים, קיבולת והרשמות במקום אחד.', ownerLabel:'ניהול שיעורים ומשתתפים', customerLabel:'הרשמה לשיעור', image:'https://images.unsplash.com/photo-1534258936925-c58bed479fcb?auto=format&fit=crop&w=900&q=88' },
 ];
 
 export default function SalesLanding() {
