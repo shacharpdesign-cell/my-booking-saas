@@ -17,6 +17,7 @@ import TrainerModule from '../ui/TrainerModule';
 import { isSecureStudioLumaDemoOwner } from '../../lib/demoOwnerAuthorization.mjs';
 import { buildBookingWhatsAppMessage, buildWhatsAppUrl, normalizeIsraeliPhone } from '../../lib/whatsapp.mjs';
 import { calculateAnalytics } from '../../lib/smartGrowth.mjs';
+import CustomerMigrationPanel from './CustomerMigrationPanel';
 
 const JERUSALEM_TIME_ZONE = 'Asia/Jerusalem';
 
@@ -1626,6 +1627,7 @@ export default function OwnerPanel() {
 
               {activeView === 'customers' && (
                 <section className="space-y-5">
+                  <CustomerMigrationPanel profileId={business.id} services={services.map(service=>({id:service.id,name:service.name,is_active:service.is_active}))} />
                   {selectedCustomer ? (
                     <>
                       <button type="button" onClick={() => setCustomerDetailKey(null)} className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8b5867] transition hover:text-[#5a2439]">
@@ -1981,6 +1983,15 @@ export default function OwnerPanel() {
                     <p className="mb-1 text-[10px] font-semibold tracking-[0.14em] text-[#a18476]">פרטי העסק</p>
                     <h2 className="text-[25px] font-semibold text-[#4c2031] sm:text-[28px]">העסק שלי</h2>
                   </header>
+                  <section className="grid grid-cols-2 gap-2 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-3 sm:hidden" aria-label="שלבי הקמה ניידים">
+                    <button type="button" onClick={()=>setActiveView('services')} className="min-h-11 rounded-xl border border-[#eadbd2] text-xs font-bold">שירותים ומחירים</button>
+                    <button type="button" onClick={()=>setActiveView('settings')} className="min-h-11 rounded-xl border border-[#eadbd2] text-xs font-bold">שעות פעילות</button>
+                  </section>
+                  <div className="flex flex-wrap gap-2">
+                    <a href={`/${encodeURIComponent(business.slug)}`} target="_blank" rel="noreferrer" className="min-h-11 rounded-xl bg-[#5a2439] px-4 py-3 text-xs font-bold text-white">פתיחת קישור ההזמנות</a>
+                    <button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(`${window.location.origin}/${encodeURIComponent(business.slug)}`);setLinkMessage('קישור ההזמנות הועתק.');}catch{setLinkMessage('לא ניתן להעתיק את הקישור.');}}} className="min-h-11 rounded-xl border border-[#d9c8bd] px-4 py-2 text-xs font-bold">שיתוף קישור</button>
+                    {linkMessage&&<p role="status" className="w-full text-xs">{linkMessage}</p>}
+                  </div>
                   <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)] sm:p-7">
                     <p className="text-xs text-[#9a8076]">שם העסק</p>
                     <h3 className="mt-1 text-xl font-semibold text-[#512135]">{business.business_name}</h3>

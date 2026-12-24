@@ -1,0 +1,13 @@
+import fs from 'node:fs';
+import { chromium } from '@playwright/test';
+const text=fs.readFileSync('C:\\secure-release\\isolated-smart-fill-owner.txt','utf8');
+const c=Object.fromEntries(text.trim().split(/\r?\n/).map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)]}));
+const browser=await chromium.launch({headless:true});
+const page=await browser.newPage({viewport:{width:390,height:844}});
+await page.goto('http://127.0.0.1:3188/',{waitUntil:'networkidle'});
+await page.getByLabel('כתובת אימייל').fill(c.Email);await page.getByLabel('סיסמה').fill(c.Password);await page.getByRole('button',{name:'התחברות',exact:true}).click();await page.waitForURL(/\/panel$/,{timeout:15000});await page.waitForTimeout(1200);
+await page.screenshot({path:'test-results/onboarding-barber-mobile-dashboard.png',fullPage:true});
+await page.getByRole('button',{name:'לקוחות',exact:true}).click().catch(()=>{});await page.waitForTimeout(1200);await page.screenshot({path:'test-results/onboarding-barber-mobile-customers.png',fullPage:true});
+await page.getByRole('button',{name:'העסק שלי',exact:true}).click().catch(()=>{});await page.waitForTimeout(1200);await page.screenshot({path:'test-results/onboarding-barber-mobile-business.png',fullPage:true});
+console.log(JSON.stringify({url:page.url(),authenticated:true,screenshots:['test-results/onboarding-barber-mobile-dashboard.png','test-results/onboarding-barber-mobile-customers.png','test-results/onboarding-barber-mobile-business.png']},null,2));
+await browser.close();
