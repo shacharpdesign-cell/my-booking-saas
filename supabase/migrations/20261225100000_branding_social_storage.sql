@@ -9,7 +9,7 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS gallery_urls text[] NOT NULL DEFAULT '{}'::text[];
 
 GRANT SELECT,UPDATE ON TABLE public.profiles TO authenticated;
-GRANT UPDATE (instagram_url,facebook_url,business_name,address,city,customer_information,business_description,google_review_url,accent_color,logo_url,cover_url) ON public.profiles TO authenticated;
+GRANT UPDATE (instagram_url,facebook_url,business_name,address,city,customer_information,business_description,google_review_url,accent_color,logo_url,cover_url,weekly_hours,cancellation_notice_hours) ON public.profiles TO authenticated;
 
 ALTER TABLE public.onboarding_progress
   ADD COLUMN IF NOT EXISTS branding_done boolean NOT NULL DEFAULT false,
