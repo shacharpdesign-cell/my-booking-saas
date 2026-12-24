@@ -4,8 +4,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/supabase';
-import { BUSINESS_TYPES, isBusinessType, type BusinessType } from '../lib/businessModules.mjs';
 import BusinessOnboardingWizard, { type WizardDraft } from './ui/BusinessOnboardingWizard';
+import { sanitizeOnboardingDraft } from '../lib/onboardingDraft.mjs';
+import { isBusinessType } from '../lib/businessModules.mjs';
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'recovery';
 type Message = { type: 'success' | 'error'; text: string } | null;
@@ -34,10 +35,12 @@ async function completePendingSignup(user: User, accessTokenOverride?: string) {
     method: 'POST',
     headers: { 'content-type': 'application/json', Authorization: `Bearer ${accessToken}` },
     cache: 'no-store',
-    body: JSON.stringify({ bookingSignup: { business_name: name, slug, business_type: type }, onboarding_draft: pending.onboarding_draft || null }),
+    body: JSON.stringify({ bookingSignup: { business_name: name, slug, business_type: type }, onboarding_draft: sanitizeOnboardingDraft(pending.onboarding_draft) }),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'החשבון נוצר אך פתיחת העסק לא הושלמה.');
+  if (result.completed !== true || result.verified !== true) throw new Error('פתיחת העסק לא הושלמה במלואה. אפשר לנסות שוב.');
+  return true;
 }
 
 export default function Home() {
@@ -45,9 +48,6 @@ export default function Home() {
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [businessName, setBusinessName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [businessType, setBusinessType] = useState<BusinessType>(BUSINESS_TYPES.BARBER);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const [wizardComplete,setWizardComplete]=useState<WizardDraft|null>(null);
@@ -84,13 +84,14 @@ export default function Home() {
           return;
         }
         if (event === 'SIGNED_IN' && session?.user && !window.location.hash.includes('access_token=')) {
+          const wizardInProgress=Boolean(localStorage.getItem('mybooking-three-step-onboarding')||session.user?.user_metadata?.booking_signup?.onboarding_draft);
           try {
             await completePendingSignup(session.user, session.access_token);
           } catch (profileError) {
             setMessage({ type: 'error', text: profileError instanceof Error ? profileError.message : 'פתיחת העסק לא הושלמה.' });
             return;
           }
-          router.replace('/panel');
+          if (!wizardInProgress) router.replace('/panel');
         }
       });
       unsubscribe = () => data.subscription.unsubscribe();
@@ -101,12 +102,14 @@ export default function Home() {
     return unsubscribe;
   }, [router]);
 
-  const handleWizardSubmit = async (draft: WizardDraft) => {
+  const handleWizardSubmit = async (draft: WizardDraft,email:string,password:string) => {
     setLoading(true); setMessage(null);
     try {
       const supabase=getSupabase();
       const cleanSlug=draft.slug.toLowerCase().trim();
-      const response=await fetch('/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},cache:'no-store',body:JSON.stringify({email:draft.email,password:draft.password,bookingSignup:{business_name:draft.businessName.trim(),slug:cleanSlug,business_type:draft.businessType,onboarding_draft:draft}})});
+      const sanitized=sanitizeOnboardingDraft(draft);
+      if(!sanitized) throw new Error('פרטי ההשלמה אינם תקינים.');
+      const response=await fetch('/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},cache:'no-store',body:JSON.stringify({email,password,bookingSignup:{business_name:draft.businessName.trim(),slug:cleanSlug,business_type:draft.businessType,onboarding_draft:sanitized}})});
       const result=await response.json();
       if(!response.ok) throw new Error(result.error||'לא ניתן ליצור את החשבון כרגע.');
       if(!result.user?.id) throw new Error('לא ניתן ליצור את החשבון כרגע.');
@@ -119,8 +122,7 @@ export default function Home() {
         setLoading(false);
         return;
       }
-      try{localStorage.removeItem('mybooking-three-step-onboarding')}catch{}
-      setWizardComplete(draft);
+      setMode('login'); setEmail(email); setPassword(''); setMessage({type:'success',text:'החשבון נוצר. יש לאמת את הדוא״ל ולהתחבר כדי להשלים ולוודא את פתיחת העסק.'});
     } catch(error){setMessage({type:'error',text:error instanceof Error?error.message:'לא ניתן להשלים את פתיחת העסק.'});}
     finally{setLoading(false)}
   };
@@ -154,35 +156,21 @@ export default function Home() {
           throw new Error('ההתחברות לא נשמרה. יש להתחבר שוב.');
         }
         await completePendingSignup(loginSession.data.session.user, loginSession.data.session.access_token);
-        setMessage({ type: 'success', text: 'התחברת בהצלחה. מעבירים אותך לניהול העסק...' });
-        router.replace('/panel');
-      } else if (mode === 'signup') {
-        const cleanName = businessName.trim();
-        const cleanSlug = slug.toLowerCase().trim();
-        if (!isBusinessType(businessType) || !cleanName || cleanName.length > 120
-            || cleanSlug.length > 63 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanSlug)) {
-          throw new Error('יש לבדוק את שם העסק, כתובתו וסוג העסק.');
+        const pendingDraft=sanitizeOnboardingDraft(loginSession.data.session.user.user_metadata?.booking_signup?.onboarding_draft);
+        if(pendingDraft){
+          const type: 'barber'|'beauty'=pendingDraft.businessType==='beauty'?'beauty':'barber';
+          setMode('signup');
+          setWizardComplete({
+            ...pendingDraft,
+            businessType:type,
+            services:pendingDraft.services.map((service: {key:string;name:string;duration:number;price:number})=>({...service,key:service.key||'service'})),
+          });
+          try{localStorage.removeItem('mybooking-three-step-onboarding')}catch{}
+          setMessage(null);
+        }else{
+          setMessage({ type: 'success', text: 'התחברת בהצלחה. מעבירים אותך לניהול העסק...' });
+          router.replace('/panel');
         }
-        const signupResponse = await fetch('/api/auth/signup', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          cache: 'no-store',
-          body: JSON.stringify({
-            email,
-            password,
-            bookingSignup: {
-              business_name: cleanName,
-              slug: cleanSlug,
-              business_type: businessType,
-            },
-          }),
-        });
-        const signupResult = await signupResponse.json();
-        if (!signupResponse.ok) throw new Error(signupResult.error || 'לא ניתן ליצור את החשבון כרגע. נסי שוב.');
-        if (!signupResult.user?.id) throw new Error('לא ניתן ליצור את החשבון כרגע. נסי שוב.');
-        setMode('login');
-        setPassword('');
-        setMessage({ type: 'success', text: 'יש לאמת את הדוא״ל ולהתחבר כדי להשלים את פתיחת העסק.' });
       } else if (mode === 'forgot') {
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
           redirectTo: `${window.location.origin}/`,

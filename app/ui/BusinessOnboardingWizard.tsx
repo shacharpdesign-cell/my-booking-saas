@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { getBrandTemplates } from '../../lib/brandTemplates.mjs';
+import { sanitizeOnboardingDraft } from '../../lib/onboardingDraft.mjs';
 
 export type WizardDraft = {
   businessType: 'barber' | 'beauty';
@@ -9,9 +10,7 @@ export type WizardDraft = {
   phone: string;
   address: string;
   slug: string;
-  email: string;
-  password: string;
-  services: Array<{ name:string; duration:number; price:number }>;
+  services: Array<{ key:string; name:string; duration:number; price:number }>;
   workingDays: number[];
   startTime: string;
   endTime: string;
@@ -22,67 +21,62 @@ const DRAFT_KEY = 'mybooking-three-step-onboarding';
 
 const SUGGESTED = {
   barber: [
-    { name:'תספורת ועיצוב', duration:45, price:180 },
-    { name:'פן ועיצוב שיער', duration:45, price:220 },
+    { key:'barber-cut', name:'תספורת ועיצוב', duration:45, price:180 },
+    { key:'barber-style', name:'פן ועיצוב שיער', duration:45, price:220 },
   ],
   beauty: [
-    { name:'ניקוי עמוק לפנים', duration:60, price:360 },
-    { name:'ייעוץ עור אישי', duration:30, price:180 },
+    { key:'beauty-facial', name:'ניקוי עמוק לפנים', duration:60, price:360 },
+    { key:'beauty-consult', name:'ייעוץ עור אישי', duration:30, price:180 },
   ],
 } as const;
 
 function makeDraft(businessType: 'barber'|'beauty' = 'barber'): WizardDraft {
   return {
     businessType,
-    businessName:'', phone:'', address:'', slug:'', email:'', password:'',
+    businessName:'', phone:'', address:'', slug:'',
     services:SUGGESTED[businessType].map(service=>({...service})),
     workingDays:[0,1,2,3,4,5], startTime:'09:00', endTime:'18:00', templateId:'',
   };
 }
 
 export default function BusinessOnboardingWizard({ onSubmit, loading, message }: {
-  onSubmit:(draft: WizardDraft)=>Promise<void>;
+  onSubmit:(draft: WizardDraft,email:string,password:string)=>Promise<void>;
   loading:boolean;
   message:string;
 }) {
-  const [step,setStep]=useState(1);
-  const [draft,setDraft]=useState<WizardDraft>(()=>makeDraft());
-  const [hydrated,setHydrated]=useState(false);
+  const [initialSaved]=useState(()=>{
+    if(typeof window==='undefined') return {draft:makeDraft(),step:1};
+    try { const parsed=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null'); const sanitized=sanitizeOnboardingDraft(parsed?.draft); if(sanitized){const type: 'barber'|'beauty'=sanitized.businessType==='beauty'?'beauty':'barber';return {draft:{...makeDraft(type),...sanitized,businessType:type,slug:sanitized.slug},step:Number(parsed.step)||1};} } catch {}
+    return {draft:makeDraft(),step:1};
+  });
+  const [step,setStep]=useState(initialSaved.step);
+  const [email,setEmail]=useState('');
+  const [password,setPassword]=useState('');
+  const [draft,setDraft]=useState<WizardDraft>(initialSaved.draft);
   const templates=useMemo(()=>getBrandTemplates(draft.businessType),[draft.businessType]);
 
   useEffect(()=>{
-    try {
-      const saved=localStorage.getItem(DRAFT_KEY);
-      if(saved){
-        const parsed=JSON.parse(saved);
-        if(parsed?.draft?.businessType) { setDraft(parsed.draft); setStep(Number(parsed.step)||1); }
-      }
-    } catch {}
-    setHydrated(true);
-  },[]);
-
-  useEffect(()=>{
-    if(hydrated) localStorage.setItem(DRAFT_KEY,JSON.stringify({draft,step}));
-  },[draft,step,hydrated]);
+    if(typeof window!=='undefined') localStorage.setItem(DRAFT_KEY,JSON.stringify({draft:sanitizeOnboardingDraft(draft),step}));
+  },[draft,step]);
 
   function updateDraft<K extends keyof WizardDraft>(key:K,value:WizardDraft[K]) { setDraft(current=>({...current,[key]:value})); }
   function selectType(type:'barber'|'beauty') {
     setDraft(current=>({
       ...makeDraft(type),
       businessName:current.businessName,
-      phone:current.phone,address:current.address,slug:current.slug,email:current.email,password:current.password,
+      phone:current.phone,address:current.address,slug:current.slug,
     }));
   }
 
   const validPhone=/^(?:05\d{8}|\+9725\d{8})$/.test(draft.phone.replace(/[-\s]/g,''));
-  const validDetails=Boolean(draft.businessName.trim()&&validPhone&&draft.address.trim()&&draft.slug&&draft.email&&draft.password.length>=6);
+  const validDetails=Boolean(draft.businessName.trim()&&validPhone&&draft.address.trim()&&draft.slug&&email&&password.length>=6);
   const validServices=draft.services.every(service=>service.name.trim()&&Number.isInteger(service.duration)&&service.duration>0&&Number(service.price)>=0)&&draft.services.length>0&&draft.workingDays.length>0&&draft.startTime<draft.endTime;
 
   async function submit(event:FormEvent) {
     event.preventDefault();
     if(step===1){ if(validDetails)setStep(2); return; }
     if(step===2){ if(validServices)setStep(3); return; }
-    await onSubmit(draft);
+    await onSubmit(draft,email,password);
   }
 
   function back(){ setStep(current=>Math.max(1,current-1)); }
@@ -101,7 +95,7 @@ export default function BusinessOnboardingWizard({ onSubmit, loading, message }:
       <label className="block text-xs font-semibold">טלפון העסק<input required dir="ltr" value={draft.phone} onChange={event=>updateDraft('phone',event.target.value)} placeholder="050-0000000" className="mt-1.5 min-h-12 w-full rounded-xl border border-[#dfcfc5] px-3 text-left text-sm" /></label>
       <label className="block text-xs font-semibold">כתובת<input required value={draft.address} onChange={event=>updateDraft('address',event.target.value)} autoComplete="street-address" className="mt-1.5 min-h-12 w-full rounded-xl border border-[#dfcfc5] px-3 text-sm" /></label>
       <label className="block text-xs font-semibold">כתובת לעמוד העסק<div dir="ltr" className="mt-1.5 flex items-center rounded-xl border border-[#dfcfc5] bg-white"><span className="px-3 text-xs text-[#806d70]">/</span><input required value={draft.slug} onChange={event=>updateDraft('slug',event.target.value.toLowerCase().replace(/[^a-z0-9-]/g,''))} maxLength={63} className="min-h-12 min-w-0 flex-1 px-1 text-left text-sm outline-none" placeholder="my-studio" /></div></label>
-      <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-semibold">אימייל<input required type="email" value={draft.email} onChange={event=>updateDraft('email',event.target.value)} dir="ltr" autoComplete="email" className="mt-1.5 min-h-12 w-full rounded-xl border border-[#dfcfc5] px-3 text-left text-sm" /></label><label className="block text-xs font-semibold">סיסמה<input required type="password" value={draft.password} onChange={event=>updateDraft('password',event.target.value)} minLength={6} autoComplete="new-password" className="mt-1.5 min-h-12 w-full rounded-xl border border-[#dfcfc5] px-3 text-sm" /></label></div>
+      <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-semibold">אימייל<input required type="email" value={email} onChange={event=>setEmail(event.target.value)} dir="ltr" autoComplete="email" className="mt-1.5 min-h-12 w-full rounded-xl border border-[#dfcfc5] px-3 text-left text-sm" /></label><label className="block text-xs font-semibold">סיסמה<input required type="password" value={password} onChange={event=>setPassword(event.target.value)} minLength={6} autoComplete="new-password" className="mt-1.5 min-h-12 w-full rounded-xl border border-[#dfcfc5] px-3 text-sm" /></label></div>
     </section>}
 
     {step===2 && <section className="space-y-4">

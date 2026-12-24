@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { readMutationJson } from '../../../../lib/requestLimits.mjs';
+import { sanitizeOnboardingDraft } from '../../../../lib/onboardingDraft.mjs';
 
 export const runtime = 'nodejs';
 
@@ -19,6 +20,7 @@ export async function POST(request) {
   const businessName = typeof pending?.business_name === 'string' ? pending.business_name.trim() : '';
   const slug = typeof pending?.slug === 'string' ? pending.slug.trim().toLowerCase() : '';
   const businessType = pending?.business_type;
+  const onboardingDraft=sanitizeOnboardingDraft(pending?.onboarding_draft);
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
       || password.length < 6 || password.length > 72
@@ -46,7 +48,7 @@ export async function POST(request) {
         business_name: businessName,
         slug,
         business_type: businessType,
-        onboarding_draft: pending?.onboarding_draft || null,
+        onboarding_draft: onboardingDraft,
       } } },
     });
     if (error) return json({ error: error.message }, 400);
