@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+import { chromium } from '@playwright/test';
+const credentials=Object.fromEntries(fs.readFileSync('C:\\secure-release\\isolated-beauty-sprint-20261224-owner.txt','utf8').trim().split(/\r?\n/).map(line=>{const i=line.indexOf('=');return[line.slice(0,i),line.slice(i+1)]}));
+const browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:390,height:844}});const page=await context.newPage();const exceptions=[];page.on('pageerror',error=>exceptions.push(error.message));
+await page.goto('http://127.0.0.1:3188/',{waitUntil:'networkidle'});await page.getByLabel('כתובת אימייל').fill(credentials.Email);await page.getByLabel('סיסמה').fill(credentials.Password);await page.getByRole('button',{name:'התחברות',exact:true}).click();await page.waitForURL(/\/panel$/,{timeout:15000});await page.waitForTimeout(700);
+await page.evaluate(()=>{[...document.querySelectorAll('button')].find(item=>item.innerText.trim()==='עוד')?.click()});await page.waitForTimeout(300);await page.evaluate(()=>{[...document.querySelectorAll('button')].find(item=>item.innerText.includes('העסק שלי'))?.click()});await page.waitForTimeout(1000);
+await page.getByPlaceholder('https://instagram.com/…').fill('https://instagram.com/mybooking_test');await page.getByPlaceholder('https://facebook.com/…').fill('https://facebook.com/mybooking.test');
+await page.getByRole('button',{name:'NATURAL',exact:false}).first().click({force:true}).catch(()=>{});
+await page.getByRole('button',{name:'פרסום תבנית',exact:true}).click({force:true}).catch(()=>{});await page.waitForTimeout(2000);
+await page.reload({waitUntil:'networkidle'});await page.waitForTimeout(1200);await page.evaluate(()=>{[...document.querySelectorAll('button')].find(item=>item.innerText.trim()==='עוד')?.click()});await page.waitForTimeout(300);await page.evaluate(()=>{[...document.querySelectorAll('button')].find(item=>item.innerText.includes('העסק שלי'))?.click()});await page.waitForTimeout(800);
+console.log(JSON.stringify({exceptions,instagramValue:await page.getByPlaceholder('https://instagram.com/…').inputValue(),facebookValue:await page.getByPlaceholder('https://facebook.com/…').inputValue()},null,2));await browser.close();

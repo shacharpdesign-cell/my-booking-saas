@@ -73,6 +73,22 @@ export async function POST(request) {
     const kindLimit = kind === 'logo' ? 150000 : kind === 'cover' ? 400000 : 250000;
     if (bytes.length > kindLimit) return json({ error: 'גודל התמונה חורג מהמותר.' }, 413);
 
+    const { data: reserved, error: reserveError } = await supabase.rpc('branding_asset_reserve', {
+      p_profile_id: profileId,
+      p_kind: kind,
+      p_byte_size: bytes.length,
+      p_replace_id: replaceId || null,
+    });
+    if (reserveError || reserved !== true) {
+      const message = reserveError?.message?.includes('2.5 MB') ? 'חרגת ממכסת האחסון הכוללת של 2.5 MB.'
+        : reserveError?.message?.includes('Eight') ? 'העסק הגיע למקסימום שמונה תמונות.'
+        : reserveError?.message?.includes('logo') ? 'ניתן להעלות לוגו אחד בלבד.'
+        : reserveError?.message?.includes('cover') ? 'ניתן להעלות תמונת כיסוי אחת בלבד.'
+        : reserveError?.message?.includes('limit') ? 'גודל התמונה חורג מהמותר.'
+        : 'לא ניתן לאשר את מכסת האחסון.';
+      return json({ error: message }, 409);
+    }
+
     const { data: existing, error: existingError } = await supabase.from('business_image_assets')
       .select('id,kind,storage_path,byte_size')
       .eq('profile_id', profileId);
