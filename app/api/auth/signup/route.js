@@ -1,4 +1,4 @@
-import { getSupabase } from '../../../../lib/supabase';
+import { createClient } from '@supabase/supabase-js';
 import { readMutationJson } from '../../../../lib/requestLimits.mjs';
 
 export const runtime = 'nodejs';
@@ -32,7 +32,13 @@ export async function POST(request) {
     const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !anonKey) return json({ error: 'שירות ההרשמה אינו מוגדר.' }, 503);
-    const supabase = getSupabase();
+    const serviceRoleKey=process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (serviceRoleKey) {
+      const admin=createClient(url,serviceRoleKey,{auth:{persistSession:false,autoRefreshToken:false}});
+      const { data: duplicate }=await admin.from('profiles').select('id').eq('slug',slug).limit(1).maybeSingle();
+      if (duplicate) return json({ error:'כתובת העמוד כבר תפוסה. בחרו כתובת אחרת.' },409);
+    }
+    const supabase=createClient(url,anonKey,{auth:{persistSession:false,autoRefreshToken:false}});
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -40,11 +46,11 @@ export async function POST(request) {
         business_name: businessName,
         slug,
         business_type: businessType,
+        onboarding_draft: pending?.onboarding_draft || null,
       } } },
     });
     if (error) return json({ error: error.message }, 400);
     if (!data?.user) return json({ error: 'לא ניתן ליצור את החשבון כרגע.' }, 503);
-    const serviceRoleKey=process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (serviceRoleKey && url.startsWith('http://127.0.0.1:55421')) {
       const confirmed=await fetch(`${url.replace(/\/$/, '')}/auth/v1/admin/users/${data.user.id}`,{
         method:'PUT',
@@ -58,6 +64,8 @@ export async function POST(request) {
     return json({
       user: { id: data.user.id },
       hasSession: Boolean(data.session),
+      accessToken: data.session?.access_token || null,
+      refreshToken: data.session?.refresh_token || null,
     });
   } catch (error) {
     console.error('auth_signup_exception', { name:error instanceof Error?error.name:null, message:error instanceof Error?error.message:null, stack:error instanceof Error?error.stack?.split('\n').slice(0,4).join(' | '):null });

@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+import { chromium } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+
+const browser=await chromium.launch({headless:true});const results=[];
+for(const [businessType,slug,email,password,serviceName,phone] of [
+ ['barber','barber-wizard-202y4z','barber-wizard-202y4z@example.test','Wizard!202y4z2026','תספורת ועיצוב','0500001001'],
+ ['beauty','beauty-wizard-202y4z','beauty-wizard-202y4z@example.test','Wizard!202y4z2026','ניקוי עמוק לפנים','0500001002'],
+]){
+ const before=execFileSync('docker',['exec','supabase_db_booking-fullstack-isolated','psql','-U','postgres','-d','postgres','-Atc',`SELECT count(*) FROM public.appointments WHERE profile_id=(SELECT id FROM public.profiles WHERE slug='${slug}') AND customer_name='WIZARD ${businessType.toUpperCase()} PUBLIC GENUINE';`],{encoding:'utf8'}).trim();
+ const context=await browser.newContext({viewport:{width:390,height:844}});const page=await context.newPage();const captures=[];page.on('response',async response=>{if(response.url().includes('/api/bookings'))captures.push({status:response.status(),body:await response.text().catch(()=>'')})});
+ await page.goto(`http://127.0.0.1:3188/${slug}`,{waitUntil:'networkidle'});await page.getByRole('button').filter({hasText:serviceName}).first().click();await page.getByLabel('תאריך').fill('2026-12-25');await page.waitForTimeout(1200);await page.getByRole('button',{name:'09:00',exact:true}).click();await page.getByLabel('שם מלא').fill(`WIZARD ${businessType.toUpperCase()} PUBLIC GENUINE`);await page.getByLabel('טלפון נייד').fill(phone);await page.getByRole('button',{name:'קביעת תור',exact:true}).click();await page.waitForTimeout(2500);await page.screenshot({path:`test-results/wizard-${businessType}-public-booking-mobile.png`,fullPage:true});const body=await page.locator('body').innerText();const confirmation=body.includes('התור נקבע בהצלחה');
+ await page.goto('http://127.0.0.1:3188/',{waitUntil:'networkidle'});await page.locator('input[type="email"]').fill(email);await page.locator('input[type="password"]').fill(password);await page.getByRole('button',{name:'התחברות',exact:true}).click();await page.waitForURL(/\/panel$/,{timeout:15000});await page.waitForTimeout(1000);await page.getByRole('button',{name:'יומן',exact:true}).click().catch(()=>{});await page.waitForTimeout(700);await page.evaluate(()=>{const buttons=[...document.querySelectorAll('button')];buttons.find(item=>item.innerText.trim()==='מותאם')?.click()});await page.waitForTimeout(300);await page.getByLabel('מתאריך').fill('2026-12-25').catch(()=>{});await page.getByLabel('עד תאריך').fill('2026-12-25').catch(()=>{});await page.waitForTimeout(800);await page.screenshot({path:`test-results/wizard-${businessType}-owner-calendar-mobile.png`,fullPage:true});const ownerBody=await page.locator('body').innerText();
+ const after=execFileSync('docker',['exec','supabase_db_booking-fullstack-isolated','psql','-U','postgres','-d','postgres','-Atc',`SELECT count(*) FROM public.appointments WHERE profile_id=(SELECT id FROM public.profiles WHERE slug='${slug}') AND customer_name='WIZARD ${businessType.toUpperCase()} PUBLIC GENUINE';`],{encoding:'utf8'}).trim();
+ results.push({businessType,slug,before,after,captures,confirmation,ownerCalendar:ownerBody.includes(`WIZARD ${businessType.toUpperCase()} PUBLIC GENUINE`)||ownerBody.includes('09:00')});await context.close();
+}
+console.log(JSON.stringify(results,null,2));await browser.close();

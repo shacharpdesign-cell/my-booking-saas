@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/supabase';
 import { BUSINESS_TYPES, isBusinessType, type BusinessType } from '../lib/businessModules.mjs';
+import BusinessOnboardingWizard, { type WizardDraft } from './ui/BusinessOnboardingWizard';
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'recovery';
 type Message = { type: 'success' | 'error'; text: string } | null;
@@ -33,7 +34,7 @@ async function completePendingSignup(user: User, accessTokenOverride?: string) {
     method: 'POST',
     headers: { 'content-type': 'application/json', Authorization: `Bearer ${accessToken}` },
     cache: 'no-store',
-    body: JSON.stringify({ bookingSignup: { business_name: name, slug, business_type: type } }),
+    body: JSON.stringify({ bookingSignup: { business_name: name, slug, business_type: type }, onboarding_draft: pending.onboarding_draft || null }),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'החשבון נוצר אך פתיחת העסק לא הושלמה.');
@@ -49,6 +50,7 @@ export default function Home() {
   const [businessType, setBusinessType] = useState<BusinessType>(BUSINESS_TYPES.BARBER);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<Message>(null);
+  const [wizardComplete,setWizardComplete]=useState<WizardDraft|null>(null);
 
   useEffect(() => {
     let unsubscribe = () => {};
@@ -98,6 +100,30 @@ export default function Home() {
 
     return unsubscribe;
   }, [router]);
+
+  const handleWizardSubmit = async (draft: WizardDraft) => {
+    setLoading(true); setMessage(null);
+    try {
+      const supabase=getSupabase();
+      const cleanSlug=draft.slug.toLowerCase().trim();
+      const response=await fetch('/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},cache:'no-store',body:JSON.stringify({email:draft.email,password:draft.password,bookingSignup:{business_name:draft.businessName.trim(),slug:cleanSlug,business_type:draft.businessType,onboarding_draft:draft}})});
+      const result=await response.json();
+      if(!response.ok) throw new Error(result.error||'לא ניתן ליצור את החשבון כרגע.');
+      if(!result.user?.id) throw new Error('לא ניתן ליצור את החשבון כרגע.');
+      if(result.hasSession&&result.accessToken&&result.refreshToken){
+        const sessionResult=await supabase.auth.setSession({access_token:result.accessToken,refresh_token:result.refreshToken});
+        if(sessionResult.error||!sessionResult.data.session?.user) throw new Error('החשבון נוצר אך ההתחברות לא נשמרה.');
+        await completePendingSignup(sessionResult.data.session.user,sessionResult.data.session.access_token);
+        try{localStorage.removeItem('mybooking-three-step-onboarding')}catch{}
+        setWizardComplete(draft);
+        setLoading(false);
+        return;
+      }
+      try{localStorage.removeItem('mybooking-three-step-onboarding')}catch{}
+      setWizardComplete(draft);
+    } catch(error){setMessage({type:'error',text:error instanceof Error?error.message:'לא ניתן להשלים את פתיחת העסק.'});}
+    finally{setLoading(false)}
+  };
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -238,56 +264,18 @@ export default function Home() {
               </div>
             )}
 
+            {mode==='signup' && wizardComplete ? (
+              <section className="space-y-5 text-center" aria-live="polite">
+                <div className="mx-auto grid size-16 place-items-center rounded-full bg-[#edf2e9] text-2xl text-[#315145]">✓</div>
+                <div><h3 className="text-xl font-bold text-[#4c2031]">העסק שלך מוכן!</h3><p className="mt-2 text-sm leading-6 text-[#806d70]">{wizardComplete.businessName} · עמוד ההזמנות נוצר</p></div>
+                <a href={`/${encodeURIComponent(wizardComplete.slug)}`} target="_blank" rel="noopener noreferrer" className="block min-h-12 w-full rounded-xl bg-[#5a2439] px-4 py-3 text-sm font-bold text-white">לצפייה בעמוד לקוח</a>
+                <div className="grid grid-cols-2 gap-2"><button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(`${window.location.origin}/${encodeURIComponent(wizardComplete.slug)}`);setMessage({type:'success',text:'קישור ההזמנות הועתק.'})}catch{setMessage({type:'error',text:'לא ניתן להעתיק את הקישור.'})}}} className="min-h-12 rounded-xl border border-[#d9c8bd] px-3 text-sm font-bold">העתקת קישור</button><button type="button" onClick={()=>{const url=`${window.location.origin}/${encodeURIComponent(wizardComplete.slug)}`;if(navigator.share)void navigator.share({title:wizardComplete.businessName,url}).catch(()=>{});else window.open(url,'_blank','noopener,noreferrer')}} className="min-h-12 rounded-xl border border-[#d9c8bd] px-3 text-sm font-bold">שיתוף</button></div>
+                <button type="button" onClick={()=>router.replace('/panel')} className="min-h-12 w-full rounded-xl border border-[#5a2439] px-4 text-sm font-bold text-[#5a2439]">כניסה ללוח הבעלים</button>
+              </section>
+            ) : mode==='signup' ? (
+              <BusinessOnboardingWizard onSubmit={handleWizardSubmit} loading={loading} message={message?.text||''} />
+            ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === 'signup' && (
-                <>
-                  <div>
-                    <label htmlFor="business-name" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">שם העסק</label>
-                    <input
-                      id="business-name"
-                      autoComplete="organization"
-                      required
-                      maxLength={120}
-                      value={businessName}
-                      onChange={event => setBusinessName(event.target.value)}
-                      className="auth-input"
-                      placeholder="לדוגמה: הסטודיו של נועה"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="business-type" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">סוג העסק</label>
-                    <select
-                      id="business-type"
-                      required
-                      value={businessType}
-                      onChange={event => {
-                        if (isBusinessType(event.target.value)) setBusinessType(event.target.value);
-                      }}
-                      className="auth-input"
-                    >
-                      <option value={BUSINESS_TYPES.BARBER}>מספרה / ברבר</option>
-                      <option value={BUSINESS_TYPES.BEAUTY}>יופי וקוסמטיקה</option>
-                      <option value={BUSINESS_TYPES.TRAINER}>סטודיו פיטנס קבוצתי</option>
-                      <option value={BUSINESS_TYPES.WELLNESS}>רפואה משלימה / הוליסטיקה</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="business-slug" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">כתובת לעמוד העסק</label>
-                    <input
-                      id="business-slug"
-                      autoComplete="url"
-                      required
-                      maxLength={63}
-                      value={slug}
-                      onChange={event => setSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                      className="auth-input text-left"
-                      dir="ltr"
-                      placeholder="noa-studio"
-                    />
-                  </div>
-                </>
-              )}
-
               <div>
                 <label htmlFor="email" className="mb-1.5 block text-xs font-semibold text-[#5c454b]">כתובת אימייל</label>
                 <input
@@ -335,9 +323,10 @@ export default function Home() {
                 disabled={loading}
                 className="mt-2 w-full rounded-xl bg-[#552034] px-5 py-3.5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(85,32,52,0.20)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#64283e] hover:shadow-[0_14px_28px_rgba(85,32,52,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5867] focus-visible:ring-offset-2 disabled:translate-y-0 disabled:cursor-wait disabled:opacity-65"
               >
-                {loading ? 'מעבדת את הבקשה...' : mode === 'login' ? 'התחברות' : mode === 'signup' ? 'פתיחת עסק חדש' : mode === 'forgot' ? 'שליחת קישור לאיפוס' : 'עדכון סיסמה'}
+                {loading ? 'מעבדת את הבקשה...' : mode === 'login' ? 'התחברות' : mode === 'forgot' ? 'שליחת קישור לאיפוס' : 'עדכון סיסמה'}
               </button>
             </form>
+            )}
 
             <div className="mt-6 border-t border-[#eee4de] pt-5 text-center text-sm">
               {mode === 'login' ? (

@@ -6,15 +6,18 @@ ALTER TABLE public.appearance_settings
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS instagram_url text,
   ADD COLUMN IF NOT EXISTS facebook_url text,
-  ADD COLUMN IF NOT EXISTS gallery_urls text[] NOT NULL DEFAULT '{}'::text[];
+  ADD COLUMN IF NOT EXISTS gallery_urls text[] NOT NULL DEFAULT '{}'::text[],
+  ADD COLUMN IF NOT EXISTS phone text;
 
 GRANT SELECT,UPDATE ON TABLE public.profiles TO authenticated;
-GRANT UPDATE (instagram_url,facebook_url,business_name,address,city,customer_information,business_description,google_review_url,accent_color,logo_url,cover_url,weekly_hours,cancellation_notice_hours) ON public.profiles TO authenticated;
+GRANT UPDATE (instagram_url,facebook_url,business_name,address,city,customer_information,business_description,google_review_url,accent_color,logo_url,cover_url,weekly_hours,cancellation_notice_hours,phone) ON public.profiles TO authenticated;
 
 ALTER TABLE public.onboarding_progress
   ADD COLUMN IF NOT EXISTS branding_done boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS preview_done boolean NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS sharing_done boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS sharing_done boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS wizard_draft jsonb NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS wizard_step integer NOT NULL DEFAULT 1 CHECK (wizard_step BETWEEN 1 AND 4);
 
 CREATE TABLE IF NOT EXISTS public.business_image_assets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
