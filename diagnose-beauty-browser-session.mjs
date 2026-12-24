@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+import { chromium } from '@playwright/test';
+const values=Object.fromEntries(fs.readFileSync('C:\\secure-release\\isolated-beauty-browser-owner.txt','utf8').trim().split(/\r?\n/).map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)]}));
+const browser=await chromium.launch({headless:true});
+const page=await browser.newPage({viewport:{width:390,height:844}});
+await page.goto('http://127.0.0.1:3188/',{waitUntil:'networkidle'});
+await page.getByLabel('כתובת אימייל').fill(values.Email);await page.getByLabel('סיסמה').fill(values.Password);await page.getByRole('button',{name:'התחברות',exact:true}).click();
+await page.waitForTimeout(5000);
+console.log(JSON.stringify({url:page.url(),body:(await page.locator('body').innerText()).slice(0,2000),localKeys:await page.evaluate(()=>Object.keys(localStorage))},null,2));
+await browser.close();

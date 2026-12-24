@@ -123,6 +123,7 @@ export default function Home() {
         const loginResult = await loginResponse.json();
         if (!loginResponse.ok) throw new Error(loginResult.error || 'התחברות נכשלה. נסי שוב.');
         const loginSession = await supabase.auth.setSession({ access_token: loginResult.accessToken, refresh_token: loginResult.refreshToken });
+        if (loginSession.error) console.error('beauty_login_set_session_error',{code:loginSession.error.code||null,message:loginSession.error.message||null,status:loginSession.error.status||null});
         if (loginSession.error || !loginSession.data.session?.user) {
           throw new Error('ההתחברות לא נשמרה. יש להתחבר שוב.');
         }
