@@ -8,6 +8,7 @@ import TrainerModule from '../ui/TrainerModule';
 import PwaCustomerPushControls from '../ui/PwaCustomerPushControls';
 import { getBusinessModule } from '../../lib/businessModules.mjs';
 import { createGoogleCalendarUrl, createIcsEvent } from '../../lib/tenPhaseDomains.mjs';
+import { getBrandTemplate } from '../../lib/brandTemplates.mjs';
 
 export default function BusinessProfile({ params }) {
   const resolvedParams = use(params); const slug = resolvedParams?.slug;
@@ -18,6 +19,7 @@ export default function BusinessProfile({ params }) {
   const [customerName, setCustomerName] = useState(''); const [customerPhone, setCustomerPhone] = useState('');
   const [bookingLoading, setBookingLoading] = useState(false); const [bookingSuccess, setBookingSuccess] = useState(false);
   const [managementToken, setManagementToken] = useState(''); const [managementLinkCopied, setManagementLinkCopied] = useState(false);
+  const [branding, setBranding] = useState(null);
 
   const [pageError, setPageError] = useState('');
   const [slotError, setSlotError] = useState('');
@@ -62,10 +64,11 @@ export default function BusinessProfile({ params }) {
           setLoading(false);
           return;
         }
-        const [catalogResult, typeResult, activeResult] = await Promise.all([
+        const [catalogResult, typeResult, activeResult, brandingResult] = await Promise.all([
           supabase.rpc('public_booking_catalog', { p_slug: normalizedSlug }),
           supabase.rpc('public_business_type', { p_slug: normalizedSlug }),
           supabase.rpc('public_business_is_active', { p_slug: normalizedSlug }),
+          supabase.rpc('public_branding_catalog', { p_slug: normalizedSlug }),
         ]);
         if (catalogResult.error || typeResult.error || activeResult.error) throw new Error('לא ניתן לטעון את העסק. נסו לרענן את העמוד.');
         if (!active) return;
@@ -85,6 +88,10 @@ export default function BusinessProfile({ params }) {
           business_type: businessType,
           slug,
         });
+        if (!brandingResult.error) {
+          const brandingRow = Array.isArray(brandingResult.data) ? brandingResult.data[0] : brandingResult.data;
+          setBranding(brandingRow || null);
+        }
         setServices(catalogResult.data.filter(row => row.service_id).map(row => ({
           id: row.service_id,
           name: row.service_name,
@@ -234,6 +241,8 @@ export default function BusinessProfile({ params }) {
 
   const bookingSteps = ['שירות', 'מועד', 'פרטים'];
   const activeStep = !selectedService ? 0 : !selectedTime ? 1 : 2;
+  const brandTemplate = getBrandTemplate(business?.business_type, branding?.template_id);
+  const brandColors = branding?.accent_color ? { ...brandTemplate?.colors, accent: branding.accent_color } : brandTemplate?.colors;
   const formatPrice = price => new Intl.NumberFormat('he-IL', {
     style: 'currency', currency: 'ILS', maximumFractionDigits: 0,
   }).format(Number(price));
@@ -288,7 +297,7 @@ export default function BusinessProfile({ params }) {
   }
 
   return (
-    <main id="main-content" tabIndex={-1} dir="rtl" className="relative min-h-svh overflow-x-hidden bg-[#f7f2ee] px-4 pb-10 pt-5 text-[#38252b] sm:px-7 sm:pt-8">
+    <main id="main-content" tabIndex={-1} dir="rtl" className="relative min-h-svh overflow-x-hidden px-4 pb-10 pt-5 sm:px-7 sm:pt-8" style={{ background: brandColors?.background || '#f7f2ee', color: brandColors?.ink || '#38252b', borderRadius: brandTemplate?.layout === 'soft' ? '24px' : undefined }}>
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_5%_0%,rgba(223,197,184,0.35),transparent_34%),radial-gradient(ellipse_at_95%_75%,rgba(225,210,192,0.24),transparent_30%)]" />
       <div className="relative mx-auto max-w-[1120px]">
         {isDemoBusiness && (
@@ -298,10 +307,13 @@ export default function BusinessProfile({ params }) {
           </div>
         )}
 
+        {branding?.cover_url && <div className="mb-5 h-28 overflow-hidden rounded-2xl border border-white/50 bg-cover bg-center sm:h-40" style={{ backgroundImage:`url(${branding.cover_url})` }} aria-label="תמונת כיסוי של העסק" />}
         <header className="mb-8 flex items-center gap-4 sm:mb-10">
           <div className="grid size-[68px] shrink-0 place-items-center rounded-full border border-[#dfcfc5] bg-[#fffdfb] shadow-[0_7px_20px_rgba(66,35,44,0.08)] sm:size-[80px]">
             {isDemoBusiness ? (
               <span className="grid size-[58px] place-items-center rounded-full bg-[#5a2439] text-lg font-semibold text-white sm:size-[68px]" aria-label="Studio Luma">SL</span>
+            ) : branding?.logo_url ? (
+              <img src={branding.logo_url} alt={business.business_name} className="size-[58px] rounded-full object-cover sm:size-[68px]" />
             ) : (
               <Image src={davidHemoLogo} alt={business.business_name} priority className="size-[58px] object-contain sm:size-[68px]" />
             )}
@@ -310,6 +322,7 @@ export default function BusinessProfile({ params }) {
             <p className="mb-1 text-[0.625rem] font-semibold tracking-[0.14em] text-[#755f64]">{['beauty','wellness'].includes(business.business_type) ? 'קביעת טיפולים' : 'קביעת תורים'}</p>
             <h1 className="truncate text-xl font-semibold text-[#512135] sm:text-[1.625rem]">{business.business_name}</h1>
             <p className="mt-1 text-xs text-[#755f64]">הזמנה ישירה מול העסק</p>
+            {(branding?.instagram_url || branding?.facebook_url) && <div className="mt-2 flex gap-2" aria-label="קישורי רשתות חברתיות">{branding.instagram_url && <a href={branding.instagram_url} target="_blank" rel="noopener noreferrer" className="grid size-9 place-items-center rounded-full border bg-white text-sm font-bold" aria-label="Instagram">IG</a>}{branding.facebook_url && <a href={branding.facebook_url} target="_blank" rel="noopener noreferrer" className="grid size-9 place-items-center rounded-full border bg-white text-sm font-bold" aria-label="Facebook">FB</a>}</div>}
           </div>
         </header>
 

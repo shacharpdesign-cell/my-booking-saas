@@ -1160,6 +1160,8 @@ export default function OwnerPanel() {
       cover_url: values.coverUrl || null,
       business_description: values.description || null,
       google_review_url: values.googleReviewUrl || null,
+      instagram_url: values.instagramUrl || null,
+      facebook_url: values.facebookUrl || null,
     }).eq('id', business.id);
     if (profileError) throw profileError;
   }
@@ -1189,7 +1191,10 @@ export default function OwnerPanel() {
       hours_done: Boolean(progress.hours_done),
       cancellation_done: Boolean(progress.cancellation_done),
       appearance_done: Boolean(progress.appearance_done),
-      completed_at: Object.values(progress).filter(Boolean).length === 6 ? new Date().toISOString() : null,
+      branding_done: Boolean(progress.branding_done),
+      preview_done: Boolean(progress.preview_done),
+      sharing_done: Boolean(progress.sharing_done),
+      completed_at: Object.values(progress).filter(Boolean).length >= 8 ? new Date().toISOString() : null,
     };
     const { error } = await supabase.from('onboarding_progress').upsert(payload, { onConflict:'profile_id' });
     if (error) throw error;
@@ -2090,7 +2095,7 @@ export default function OwnerPanel() {
                   {forwardFeaturesAvailable ? <OnboardingWizard saveProgress={saveOnboardingProgress} onNavigate={(view) => setActiveView(view)} /> : <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5 text-xs leading-6 text-[#806d70]">הקמת התהליך המלא עדיין לא זמינה בגרסת Staging זו. הגדרות השעות והשירותים הקיימות נשארות פעילות.</div>}
                   <SettingsTab weeklyHours={business.weekly_hours} saveWeeklyHours={saveWeeklyHours} availabilityExceptions={availabilityExceptions} saveAvailabilityException={saveAvailabilityException} deleteAvailabilityException={deleteAvailabilityException} bookingPolicy={bookingPolicy} saveBookingPolicy={saveBookingPolicy} />
                   <CommunicationSettings profileId={business.id} />
-                  {forwardFeaturesAvailable ? <AppearanceSettings businessType={business.business_type} saveAppearance={saveAppearance} /> : <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5 text-xs leading-6 text-[#806d70]">גלריית העיצובים המלאה תופעל לאחר פריסת מיגרציית המוצר המאושרת. עמוד ההזמנות הקיים נשאר ללא שינוי.</div>}
+                  {forwardFeaturesAvailable ? <AppearanceSettings businessType={business.business_type} businessName={business.business_name} saveAppearance={saveAppearance} /> : <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5 text-xs leading-6 text-[#806d70]">גלריית העיצובים המלאה תופעל לאחר פריסת מיגרציית המוצר המאושרת. עמוד ההזמנות הקיים נשאר ללא שינוי.</div>}
                   <form onSubmit={saveCancellationNotice} className="space-y-4 rounded-2xl border border-[#eadbd2] bg-[#fffdfa]/95 p-5 shadow-[0_8px_24px_rgba(75,38,46,0.05)]">
                     <div>
                       <h3 className="text-sm font-semibold text-[#4c2031]">מדיניות ביטול עצמי</h3>

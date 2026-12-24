@@ -3,13 +3,14 @@
 import { useState, type FormEvent } from 'react';
 import { getSupabase } from '../../lib/supabase';
 
-type BusinessInformation = { id: string; address: string | null; city: string | null; customer_information: string | null };
+type BusinessInformation = { id: string; business_name: string | null; address: string | null; city: string | null; customer_information: string | null };
 const fieldClass = 'w-full rounded-xl border border-[#e3d5cd] bg-white px-3 py-3 text-sm text-[#4b2733] outline-none focus:border-[#9e7480] focus:ring-2 focus:ring-[#ead8dd]';
 
 export default function BusinessInformationForm({ business, onSaved }: {
   business: BusinessInformation;
   onSaved: (values: BusinessInformation) => void;
 }) {
+  const [businessName, setBusinessName] = useState(business.business_name || '');
   const [address, setAddress] = useState(business.address || '');
   const [city, setCity] = useState(business.city || '');
   const [information, setInformation] = useState(business.customer_information || '');
@@ -20,8 +21,8 @@ export default function BusinessInformationForm({ business, onSaved }: {
     event.preventDefault();
     if (saving) return;
     setMessage(null);
-    const values = { address: address.trim(), city: city.trim(), customer_information: information.replace(/\r\n?/g, '\n').trim() };
-    if (values.address.length > 300 || values.city.length > 100 || values.customer_information.length > 3000) {
+    const values = { business_name: businessName.trim(), address: address.trim(), city: city.trim(), customer_information: information.replace(/\r\n?/g, '\n').trim() };
+    if (!values.business_name || values.business_name.length > 120 || values.address.length > 300 || values.city.length > 100 || values.customer_information.length > 3000) {
       setMessage({ error: true, text: 'הטקסט ארוך מדי. הכתובת מוגבלת ל־300 תווים, העיר ל־100 והמידע ללקוחות ל־3,000.' });
       return;
     }
@@ -31,9 +32,10 @@ export default function BusinessInformationForm({ business, onSaved }: {
       const { data: { user }, error: authError } = await supabase.auth.getUser();
       if (authError || !user || user.id !== business.id) throw new Error('owner');
       const { data, error } = await supabase.from('profiles').update(values)
-        .eq('id', user.id).select('id, address, city, customer_information').single();
+        .eq('id', user.id).select('id, business_name, address, city, customer_information').single();
       if (error || !data || data.id !== user.id) throw new Error('save');
       onSaved(data);
+      setBusinessName(data.business_name || '');
       setAddress(data.address || '');
       setCity(data.city || '');
       setInformation(data.customer_information || '');
@@ -51,6 +53,9 @@ export default function BusinessInformationForm({ business, onSaved }: {
     <fieldset disabled={saving} className="min-w-0 space-y-4">
       <legend className="sr-only">עריכת פרטים ציבוריים של העסק</legend>
       <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block space-y-1.5 sm:col-span-2"><span className="text-xs font-medium text-[#6e595d]">שם העסק</span>
+          <input required value={businessName} onChange={e => { setBusinessName(e.target.value); setMessage(null); }} maxLength={120} autoComplete="organization" className={fieldClass} />
+        </label>
         <label className="block space-y-1.5"><span className="text-xs font-medium text-[#6e595d]">כתובת העסק</span>
           <input value={address} onChange={e => { setAddress(e.target.value); setMessage(null); }} maxLength={300} autoComplete="street-address" className={fieldClass} />
         </label>

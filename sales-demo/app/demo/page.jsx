@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { isValidWeeklyHours } from '../../lib/weeklyHours.mjs';
 import IndustryBookingPreview, { FIT_SESSIONS, INDUSTRIES, INDUSTRY_SERVICES, IndustrySelector } from './IndustryBookingPreview.jsx';
+import { getBrandTemplates } from '../../lib/brandTemplates.mjs';
 import { appendSyntheticNotification, calculateSyntheticMetrics, enrichSeedBusinesses } from '../../lib/syntheticData.mjs';
 import OwnerManagement from './OwnerManagement.jsx';
 import { cancelFitSession, createDemoBusiness, loadDemoBusinesses, registerFitSession, rescheduleFitSession, saveDemoBusinesses } from '../../lib/demoBusinessStore.mjs';
@@ -136,6 +137,7 @@ export default function StudioLumaDemoHub() {
   const fitRegistrations = fitRegistrationsByBusiness[activeDemoBusinessId] || [];
   const [createBusinessOpen, setCreateBusinessOpen] = useState(false);
   const [newBusiness, setNewBusiness] = useState({ name:'', slug:'', contact:'', type:'barber', address:'', template:'barber', beautyServiceOneName:'ניקוי עמוק לפנים', beautyServiceOneDuration:'60', beautyServiceOnePrice:'360', beautyServiceTwoName:'טיפול לחות וזוהר', beautyServiceTwoDuration:'50', beautyServiceTwoPrice:'320' });
+  const [demoTemplateId, setDemoTemplateId] = useState('terra');
   const [createBusinessError, setCreateBusinessError] = useState('');
 
   useEffect(() => {
@@ -529,6 +531,7 @@ export default function StudioLumaDemoHub() {
 
         {activeView === 'customer' && (
           <>
+            {['barber','beauty'].includes(selectedIndustry) && <section className="mb-5 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4" aria-label="תבניות עיצוב"><p className="text-xs font-bold text-[#856b70]">תבנית המותג</p><div className="mt-3 grid grid-cols-3 gap-2">{getBrandTemplates(selectedIndustry).map(template=>{const active=demoTemplateId===template.id||(selectedIndustry==='beauty'&&!['luxury','soft','natural'].includes(demoTemplateId))||(selectedIndustry==='barber'&&!['terra','noir','lavender'].includes(demoTemplateId));return <button key={template.id} type="button" aria-pressed={active} onClick={()=>setDemoTemplateId(template.id)} className={`overflow-hidden rounded-xl border text-right ${active?'border-[#5a2439] ring-2 ring-[#5a2439]/15':'border-[#eadbd2]'}`}><div className="h-20 p-2" style={{background:template.colors.background}}><div className="h-full rounded-lg p-2" style={{background:template.colors.surface,color:template.colors.ink,borderRadius:template.layout==='soft'?'14px':'4px'}}><span className="block text-[9px] font-bold">{personalizedName||activeDemoBusiness?.name}</span><span className="mt-2 block h-2 w-12 rounded-full" style={{background:template.colors.accent}} /></div></div><strong className="block p-2 text-xs">{template.name}</strong></button>;})}</div></section>}
             {!salesMode && <IndustrySelector selectedIndustry={selectedIndustry} onSelect={setSelectedIndustry} />}
             <IndustryBookingPreview
               key={`${activeDemoBusinessId}-${selectedIndustry}`}
