@@ -64,6 +64,24 @@ CREATE TABLE IF NOT EXISTS public.calendar_event_contracts (
   UNIQUE(profile_id, appointment_id, action)
 );
 
+ALTER TABLE public.owner_calendar_connections
+  ADD COLUMN IF NOT EXISTS access_token_ciphertext text,
+  ADD COLUMN IF NOT EXISTS refresh_token_ciphertext text,
+  ADD COLUMN IF NOT EXISTS token_key_id text,
+  ADD COLUMN IF NOT EXISTS access_token_expires_at timestamptz,
+  ADD COLUMN IF NOT EXISTS last_successful_sync_at timestamptz,
+  ADD COLUMN IF NOT EXISTS sync_error text,
+  ADD COLUMN IF NOT EXISTS sync_cursor text,
+  ADD COLUMN IF NOT EXISTS mock_mode boolean NOT NULL DEFAULT true;
+
+ALTER TABLE public.calendar_event_contracts
+  ADD COLUMN IF NOT EXISTS google_event_id text,
+  ADD COLUMN IF NOT EXISTS google_calendar_id text,
+  ADD COLUMN IF NOT EXISTS external_event_hash text,
+  ADD COLUMN IF NOT EXISTS ownership text NOT NULL DEFAULT 'internal'
+    CHECK (ownership IN ('internal','external','unknown')),
+  ADD COLUMN IF NOT EXISTS last_synced_at timestamptz;
+
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS google_review_url text,
   ADD COLUMN IF NOT EXISTS review_request_delay_minutes integer NOT NULL DEFAULT 60,

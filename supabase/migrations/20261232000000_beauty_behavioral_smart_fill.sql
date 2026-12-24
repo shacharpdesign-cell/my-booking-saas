@@ -48,8 +48,11 @@ BEGIN
       COUNT(a.id) FILTER(WHERE a.status='cancelled') AS cancelled_count,
       COUNT(a.id) FILTER(WHERE a.status='no_show') AS no_show_count,
       MAX(a.start_time) FILTER(WHERE a.status='completed') AS last_completed,
-      AVG(EXTRACT(EPOCH FROM(a.start_time-LAG(a.start_time) OVER(PARTITION BY a.customer_id ORDER BY a.start_time)))/86400)
-        FILTER(WHERE LAG(a.start_time) OVER(PARTITION BY a.customer_id ORDER BY a.start_time) IS NOT NULL) AS average_interval,
+      (SELECT AVG(EXTRACT(EPOCH FROM(q.start_time-q.prev_start))/86400)
+       FROM (SELECT x.start_time,LAG(x.start_time) OVER(PARTITION BY x.customer_id ORDER BY x.start_time) AS prev_start
+             FROM public.appointments x
+             WHERE x.profile_id=c.profile_id AND x.customer_id=c.id AND x.status='completed') q
+       WHERE q.prev_start IS NOT NULL) AS average_interval,
       EXISTS(SELECT 1 FROM public.appointments x WHERE x.profile_id=v_profile_id AND x.customer_id=c.id AND x.status='scheduled' AND x.start_time<v_end AND x.end_time>v_start) AS conflict,
       EXISTS(SELECT 1 FROM public.booking_requests br WHERE br.profile_id=v_profile_id AND br.customer_id=c.id AND br.status='open' AND br.offer_consent=true) AS waitlist_consent,
       EXISTS(SELECT 1 FROM public.communication_preferences cp WHERE cp.profile_id=v_profile_id AND cp.customer_id=c.id AND cp.smart_growth_consent=true AND cp.marketing_opt_out IS NOT TRUE AND (cp.whatsapp_consent=true OR cp.phone_consent=true)) AS communication_consent
