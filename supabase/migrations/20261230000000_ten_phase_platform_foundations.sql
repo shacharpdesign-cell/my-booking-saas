@@ -232,9 +232,14 @@ BEGIN
       updated_at=clock_timestamp()
   WHERE id=p_opportunity_id AND profile_id=v_profile_id;
 
-  UPDATE public.notification_center_items SET operational_status='resolved',is_read=true,resolved_at=clock_timestamp(),resolution_type='completed'
-  WHERE profile_id=v_profile_id AND event_identity=p_opportunity_id::text
-    AND event_type='appointment_cancelled';
+  UPDATE public.notification_center_items n SET operational_status='resolved',is_read=true,resolved_at=clock_timestamp(),resolution_type='completed'
+  WHERE n.profile_id=v_profile_id AND n.event_type='appointment_cancelled'
+    AND EXISTS (
+      SELECT 1 FROM public.appointments a
+      WHERE a.profile_id=v_profile_id AND a.id::text=n.event_identity
+        AND (a.start_time AT TIME ZONE 'Asia/Jerusalem')::date=v_opportunity.opportunity_date
+        AND (a.start_time AT TIME ZONE 'Asia/Jerusalem')::time=v_opportunity.opportunity_start
+    );
 
   RETURN QUERY SELECT v_decision_id,'OK'::text,v_lock_id;
 END;

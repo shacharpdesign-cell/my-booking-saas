@@ -163,16 +163,18 @@ BEGIN
     FROM behavioral_scores bs
   ),
   final_scores AS (
-    SELECT s.*,(s.weekday_score+s.hour_score+s.service_score+s.interval_score+s.next_visit_score+s.recency_score+s.frequency_score+s.cancellation_score+s.no_show_score+s.waitlist_score+s.communication_consent_score) AS total_score
+    SELECT s.*,
+      (s.weekday_score+s.hour_score+s.service_score+s.interval_score+s.next_visit_score+s.recency_score+s.frequency_score+s.cancellation_score+s.no_show_score+s.waitlist_score+s.communication_consent_score) AS total_score,
+      (ABS(HASHTEXT(s.customer_id::text)%1000)::numeric/1000.0) AS tie_break
     FROM scored s
   )
   SELECT fs.customer_id,
-         LEAST(88,fs.total_score)::numeric(6,3),
+         LEAST(88,ROUND(fs.total_score*88.0/120.0+fs.tie_break,1))::numeric(6,3),
          fs.weekday_score::numeric(6,3),fs.hour_score::numeric(6,3),fs.service_score::numeric(6,3),
          fs.interval_score::numeric(6,3),fs.next_visit_score::numeric(6,3),fs.recency_score::numeric(6,3),
          fs.frequency_score::numeric(6,3),fs.cancellation_score::numeric(6,3),fs.no_show_score::numeric(6,3),
          fs.waitlist_score::numeric(6,3),fs.communication_consent_score::numeric(6,3),fs.communication_consent,
-         ('ציון התאמה '||round(LEAST(88,fs.total_score)::numeric,1)::text||'/88: '
+         ('ציון התאמה '||round(LEAST(88,fs.total_score*88.0/120.0+fs.tie_break)::numeric,1)::text||'/88: '
           ||CASE WHEN fs.weekday_score>=20 THEN 'היום מתאים לדפוס הביקורים הקבוע. ' ELSE 'היום אינו הדפוס החזק של הלקוח. ' END
           ||CASE WHEN fs.hour_score>=15 THEN 'השעה מתאימה לשעה הקבועה שלו. ' ELSE 'השעה אינה השעה הנפוצה שלו. ' END
           ||CASE WHEN fs.service_score>=20 THEN 'השירות תואם היסטוריית שירות קודמת. ' ELSE 'השירות אינו המאפיין החזק ביותר בהיסטוריה. ' END
@@ -180,7 +182,7 @@ BEGIN
           ||CASE WHEN fs.communication_consent THEN 'יש הסכמת תקשורת פעילה.' ELSE 'אין הסכמת תקשורת פעילה ולכן לא ניתן להציע.' END)::text
   FROM final_scores fs
   WHERE fs.completed_count>0 AND fs.communication_consent AND NOT fs.existing_booking_conflict
-  ORDER BY LEAST(88,fs.total_score) DESC,fs.completed_count DESC,fs.waitlist_score DESC,fs.customer_id
+  ORDER BY LEAST(88,fs.total_score*88.0/120.0+fs.tie_break) DESC,fs.completed_count DESC,fs.waitlist_score DESC,fs.customer_id
   LIMIT 5;
 END;
 $function$;

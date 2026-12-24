@@ -63,7 +63,21 @@ export default function NotificationCenter({ onNavigate }: { onNavigate: (view:s
   }
 
   async function decideCancellation(row:NotificationRow, decision:'automatic_refill'|'manual_refill'|'regular_booking'|'personal_lock') {
-    const opportunityId = typeof row.payload?.opportunity_id === 'string' ? row.payload.opportunity_id : null;
+    let opportunityId = typeof row.payload?.opportunity_id === 'string' ? row.payload.opportunity_id : null;
+    if (!opportunityId && row.event_type==='appointment_cancelled') {
+      const supabase=getSupabase();
+      const appointmentId=typeof row.payload?.appointment_id==='string'?row.payload.appointment_id:row.event_identity;
+      const appointment=await supabase.from('appointments').select('id,start_time,end_time,service_id').eq('id',appointmentId).maybeSingle();
+      if (!appointment.error && appointment.data?.start_time) {
+        const start=appointment.data.start_time;
+        const startDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(start)).reduce((acc,part)=>{if(part.type==='year'||part.type==='month'||part.type==='day')acc[part.type]=part.value;return acc;},{} as Record<string,string>);
+        const localDate=`${startDate.year}-${startDate.month}-${startDate.day}`;
+        const localTime=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Jerusalem',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(start));
+        const opportunities=await supabase.rpc('growth_owner_list_opportunities');
+        const match=(opportunities.data||[]).find((item:{opportunity_type:string;opportunity_date:string;opportunity_start:string;opportunity_id:string})=>item.opportunity_type==='cancelled_slot'&&item.opportunity_date===localDate&&String(item.opportunity_start).slice(0,5)===localTime);
+        opportunityId=match?.opportunity_id||null;
+      }
+    }
     if (!opportunityId) {
       await resolve(row.id,'completed');
       return;
