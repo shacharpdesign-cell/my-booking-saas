@@ -168,6 +168,7 @@ CREATE INDEX IF NOT EXISTS health_acceptances_owner_idx
 CREATE OR REPLACE FUNCTION phase2_private.guard_personal_slot_lock()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path=pg_catalog
 AS $function$
 BEGIN
@@ -181,6 +182,10 @@ BEGIN
   RETURN NEW;
 END;
 $function$;
+
+ALTER FUNCTION phase2_private.guard_personal_slot_lock() OWNER TO postgres;
+REVOKE ALL ON FUNCTION phase2_private.guard_personal_slot_lock() FROM PUBLIC,anon,authenticated,booking_api,service_role;
+GRANT EXECUTE ON FUNCTION phase2_private.guard_personal_slot_lock() TO booking_executor;
 
 DROP TRIGGER IF EXISTS appointments_personal_slot_lock_guard ON public.appointments;
 CREATE TRIGGER appointments_personal_slot_lock_guard
