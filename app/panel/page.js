@@ -89,6 +89,7 @@ export default function OwnerPanel() {
   const router = useRouter();
   const [business, setBusiness] = useState(null);
   const [appointments, setAppointments] = useState([]);
+  const [personalLocks, setPersonalLocks] = useState([]);
   const [services, setServices] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -257,7 +258,7 @@ export default function OwnerPanel() {
         }
 
         // These filters scope the UI. Supabase RLS must also enforce ownership.
-        const [appointmentResult, serviceResult, customerResult] = await Promise.all([
+        const [appointmentResult, serviceResult, customerResult, personalLockResult] = await Promise.all([
           supabase.from('appointments')
             .select('id, profile_id, service_id, customer_id, customer_name, customer_phone, start_time, end_time, status, cancelled_at, cancelled_by, cancellation_reason')
             .eq('profile_id', user.id).order('start_time', { ascending: true }),
@@ -267,9 +268,12 @@ export default function OwnerPanel() {
           supabase.from('customers')
             .select('id, profile_id, name, normalized_phone, created_at')
             .eq('profile_id', user.id).order('name'),
+          supabase.from('personal_slot_locks')
+            .select('id, profile_id, opportunity_id, start_at, end_at, reason, active, reopened_at, created_at')
+            .eq('profile_id', user.id).eq('active', true).order('start_at'),
         ]);
         if (!isCurrent()) return;
-        if (appointmentResult.error || serviceResult.error || customerResult.error) {
+        if (appointmentResult.error || serviceResult.error || customerResult.error || personalLockResult.error) {
           throw new Error('לא ניתן לטעון את התורים והשירותים. נסו שוב.');
         }
         const ownAppointments = appointmentResult.data || [];
@@ -281,6 +285,7 @@ export default function OwnerPanel() {
         setBusiness(profile);
         setCancellationNoticeHours(String(profile.cancellation_notice_hours ?? 24));
         setAppointments(ownAppointments);
+        setPersonalLocks(personalLockResult.data || []);
         setServices(ownServices);
         setCustomers(ownCustomers);
       } catch (err) {
@@ -329,7 +334,7 @@ export default function OwnerPanel() {
       setBookingSlots([]);
       setBookingSlotsError('');
       try {
-        const { data, error: slotsError } = await getSupabase().rpc('public_available_slots', {
+        const { data, error: slotsError } = await getSupabase().rpc('public_available_slots_safe', {
           p_slug: business.slug,
           p_service_id: bookingServiceId,
           p_local_date: bookingDate,
@@ -354,7 +359,7 @@ export default function OwnerPanel() {
       setRescheduleSlots([]);
       setRescheduleSlotsError('');
       try {
-        const { data, error: slotsError } = await getSupabase().rpc('public_available_slots', {
+        const { data, error: slotsError } = await getSupabase().rpc('public_available_slots_safe', {
           p_slug: business.slug,
           p_service_id: rescheduleServiceId,
           p_local_date: rescheduleDate,
@@ -377,6 +382,20 @@ export default function OwnerPanel() {
   const selectedAppointments = appointments.filter(appointment =>
     jerusalemDateKey(new Date(appointment.start_time)) === selectedDate
   );
+  const selectedLocks = personalLocks.filter(lock =>
+    jerusalemDateKey(new Date(lock.start_at)) === selectedDate
+  );
+
+  async function unlockPersonalLock(lockId) {
+    try {
+      const { error } = await getSupabase().rpc('owner_unlock_personal_lock', { p_lock_id: lockId });
+      if (error) throw error;
+      setPersonalLocks(current=>current.filter(lock=>lock.id!==lockId));
+      setGrowthMessage('זמן השימוש האישי שוחרר והיומן עודכן.');
+    } catch {
+      setGrowthMessage('לא ניתן לשחרר את נעילת הזמן כרגע.');
+    }
+  }
   const serviceById = new Map(services.map(service => [service.id, service]));
   const activeServices = services.filter(service => service.is_active);
   const appointmentsByCustomerId = appointments.reduce((groups, appointment) => {
@@ -1453,10 +1472,12 @@ export default function OwnerPanel() {
                   {calendarView==='week' && <section className="grid gap-2 lg:grid-cols-7">
                     {weekDays.map(date=>{
                       const dayAppointments=appointments.filter(appointment=>jerusalemDateKey(new Date(appointment.start_time))===date);
+                      const dayLocks=personalLocks.filter(lock=>jerusalemDateKey(new Date(lock.start_at))===date);
                       return <button type="button" key={date} onClick={()=>{setSelectedDate(date);setCalendarView('day')}} className={`min-h-32 rounded-xl border p-3 text-right ${date===selectedDate?'border-[#5a2439] bg-[#fbf7f4]':'border-[#eadbd2] bg-[#fffdfa]'}`}>
                         <p className="text-xs font-bold">{formatJerusalemDate(date,{weekday:'short',day:'numeric',month:'numeric'})}</p>
                         <p className="mt-2 text-2xl font-semibold">{dayAppointments.length}</p>
                         <p className="mt-1 text-[10px] text-[#806d70]">תורים</p>
+                        {dayLocks.length>0&&<p className="mt-2 rounded-full bg-[#eaded7] px-2 py-1 text-[10px] font-semibold text-[#72513f]">זמן אישי נעול: {dayLocks.length}</p>}
                       </button>;
                     })}
                   </section>}
@@ -1474,7 +1495,7 @@ export default function OwnerPanel() {
                       </button>
                     </div>
 
-                    {selectedAppointments.length === 0 ? (
+                    {selectedAppointments.length === 0 && selectedLocks.length === 0 ? (
                       <div className="rounded-2xl border border-dashed border-[#d9c8bd] bg-[#fffdfa]/70 px-5 py-12 text-center">
                         <span className="mx-auto grid size-12 place-items-center rounded-full bg-[#f3e8e1] text-xl text-[#815461]" aria-hidden="true">◷</span>
                         <h3 className="mt-4 text-sm font-semibold text-[#5a3441]">אין תורים להצגה ביום הזה</h3>
@@ -1482,6 +1503,24 @@ export default function OwnerPanel() {
                       </div>
                     ) : (
                       <ol className="relative space-y-3 before:absolute before:bottom-5 before:right-[43px] before:top-5 before:w-px before:bg-[#e5d6cc] sm:before:right-[51px]">
+                        {selectedLocks.map(lock => (
+                          <li key={lock.id} className="relative flex gap-3 sm:gap-4">
+                            <div className="w-[74px] shrink-0 pt-4 text-left sm:w-[88px]">
+                              <p className="text-sm font-semibold tabular-nums text-[#603649]">{formatJerusalemTime(lock.start_at)}</p>
+                              <p className="mt-1 text-[10px] tabular-nums text-[#a18d8b]">{formatJerusalemTime(lock.end_at)}</p>
+                            </div>
+                            <span className="z-10 mt-[19px] grid size-3 shrink-0 place-items-center rounded-full border-2 border-[#f7f2ee] bg-[#9b6f63]" aria-hidden="true" />
+                            <article className="min-w-0 flex-1 rounded-2xl border border-[#ccb8ad] bg-[#fbf7f4] p-4 shadow-[0_7px_20px_rgba(72,37,47,0.045)] sm:p-5">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div>
+                                  <h3 className="text-sm font-semibold text-[#5a3441] sm:text-base">זמן אישי - נעול</h3>
+                                  <p className="mt-1 text-xs text-[#806c6e]">השעה אינה זמינה ללקוחות.</p>
+                                </div>
+                                <button type="button" onClick={()=>void unlockPersonalLock(lock.id)} className="min-h-10 rounded-lg border border-[#b8c8b6] bg-white px-3 py-2 text-xs font-semibold text-[#315145]">שחרור נעילה</button>
+                              </div>
+                            </article>
+                          </li>
+                        ))}
                         {selectedAppointments.map((appointment, index) => {
                           const service = serviceById.get(appointment.service_id);
                           const duration = appointmentDuration(appointment);

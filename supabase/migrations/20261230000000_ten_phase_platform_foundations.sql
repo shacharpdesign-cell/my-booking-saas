@@ -187,6 +187,48 @@ CREATE TRIGGER appointments_personal_slot_lock_guard
   BEFORE INSERT OR UPDATE OF start_time,end_time,status,profile_id ON public.appointments
   FOR EACH ROW EXECUTE FUNCTION phase2_private.guard_personal_slot_lock();
 
+CREATE OR REPLACE FUNCTION public.owner_unlock_personal_lock(p_lock_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path=pg_catalog
+AS $function$
+DECLARE v_profile_id uuid:=phase2_private.current_auth_uid();
+BEGIN
+  IF v_profile_id IS NULL THEN RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='Authentication required'; END IF;
+  UPDATE public.personal_slot_locks SET active=false,reopened_at=clock_timestamp()
+  WHERE id=p_lock_id AND profile_id=v_profile_id AND active=true;
+  RETURN FOUND;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.owner_unlock_personal_lock(uuid) FROM PUBLIC,anon,authenticated,booking_api,service_role;
+GRANT EXECUTE ON FUNCTION public.owner_unlock_personal_lock(uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.public_available_slots_safe(p_slug text,p_service_id uuid,p_local_date date)
+RETURNS TABLE(start_at timestamptz,local_label text)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path=pg_catalog
+AS $function$
+DECLARE v_profile_id uuid; v_slot record;
+BEGIN
+  SELECT id INTO v_profile_id FROM public.profiles WHERE slug=p_slug AND business_status='active';
+  IF NOT FOUND THEN RETURN; END IF;
+  FOR v_slot IN SELECT s.start_at,s.local_label FROM public.public_available_slots(p_slug,p_service_id,p_local_date) s LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM public.personal_slot_locks l
+      WHERE l.profile_id=v_profile_id AND l.active=true
+        AND tstzrange(l.start_at,l.end_at,'[)') && tstzrange(v_slot.start_at,v_slot.start_at+make_interval(mins => coalesce((SELECT duration_minutes FROM public.services WHERE id=p_service_id AND profile_id=v_profile_id),0)),'[)')
+    ) THEN
+      RETURN QUERY SELECT v_slot.start_at,v_slot.local_label;
+    END IF;
+  END LOOP;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.public_available_slots_safe(text,uuid,date) FROM PUBLIC,anon,authenticated,booking_api,service_role;
+GRANT EXECUTE ON FUNCTION public.public_available_slots_safe(text,uuid,date) TO anon,authenticated;
+
 CREATE OR REPLACE FUNCTION public.owner_decide_cancelled_slot(p_opportunity_id uuid,p_decision text,p_customer_id uuid DEFAULT NULL)
 RETURNS TABLE(decision_id uuid, result_code text, lock_id uuid)
 LANGUAGE plpgsql

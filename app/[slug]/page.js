@@ -134,7 +134,7 @@ export default function BusinessProfile({ params }) {
           if (active) setAvailableSlots(slots);
           return;
         }
-        const { data, error } = await getSupabase().rpc('public_available_slots', {
+        const { data, error } = await getSupabase().rpc('public_available_slots_safe', {
           p_slug: business.slug,
           p_service_id: selectedService.id,
           p_local_date: selectedDate,
