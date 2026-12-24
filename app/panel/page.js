@@ -76,6 +76,10 @@ export default function OwnerPanel() {
   const [dashboardCustomFrom, setDashboardCustomFrom] = useState(() => jerusalemDateKey(new Date()));
   const [dashboardCustomThrough, setDashboardCustomThrough] = useState(() => jerusalemDateKey(new Date()));
   const [growthRequests, setGrowthRequests] = useState([]);
+  const [waitlistRows, setWaitlistRows] = useState([]);
+  const [unmetMatches, setUnmetMatches] = useState({});
+  const [manualCancelledCandidates, setManualCancelledCandidates] = useState({});
+  const [unmetMatchIndices, setUnmetMatchIndices] = useState({});
   const [growthOpportunities, setGrowthOpportunities] = useState([]);
   const [barberSmartFillRankings, setBarberSmartFillRankings] = useState({});
   const [growthLoading, setGrowthLoading] = useState(false);
@@ -453,14 +457,16 @@ export default function OwnerPanel() {
       setGrowthLoading(true);
       try {
         const supabase = getSupabase();
-        const [requestsResult, opportunitiesResult, actionsResult] = await Promise.all([
+        const [requestsResult, waitlistResult, opportunitiesResult, actionsResult] = await Promise.all([
           supabase.rpc('growth_owner_list_requests'),
+          supabase.rpc('owner_waitlist_list', { p_status: 'open', p_limit: 50 }),
           supabase.rpc('growth_owner_list_opportunities'),
           supabase.rpc('growth_owner_list_actions'),
         ]);
         if (!active) return;
         setRecommendationNow(new Date().toISOString());
         if (!requestsResult.error) setGrowthRequests(requestsResult.data || []);
+        if (!waitlistResult.error) setWaitlistRows(waitlistResult.data || []);
         if (!opportunitiesResult.error) {
           const opportunities = opportunitiesResult.data || [];
           setGrowthOpportunities(opportunities);
@@ -486,6 +492,47 @@ export default function OwnerPanel() {
     })();
     return () => { active = false; };
   }, [business?.id, business?.business_type, attempt]);
+
+  useEffect(() => {
+    if (!business?.slug || !growthOpportunities.length) return undefined;
+    let active = true;
+    void (async () => {
+      const supabase = getSupabase();
+      const matches = {};
+      await Promise.all(growthOpportunities.filter(opportunity => opportunity.opportunity_type === 'unmet_demand').map(async opportunity => {
+        const request = growthRequests.find(item => item.status === 'open'
+          && ((opportunity.service_id && item.service_id === opportunity.service_id)
+            || (opportunity.session_id && item.session_id === opportunity.session_id)));
+        if (!request || !opportunity.service_id) {
+          matches[opportunity.opportunity_id] = { request: request || null, slots: [], error: 'no-request' };
+          return;
+        }
+        const dates = (request.preferred_dates || []).filter(Boolean);
+        for (let offset = 0; offset < 14 && dates.length < 14; offset += 1) {
+          const date = shiftDateKey(todayDate, offset);
+          if (date && !dates.includes(date)) dates.push(date);
+        }
+        const slotRows = [];
+        for (const date of dates) {
+          const { data, error } = await supabase.rpc('public_available_slots_safe', {
+            p_slug: business.slug,
+            p_service_id: opportunity.service_id,
+            p_local_date: date,
+          });
+          if (!error && Array.isArray(data)) {
+            for (const row of data) {
+              slotRows.push({ date, start: row.local_label, end: row.local_label });
+              if (slotRows.length >= 3) break;
+            }
+          }
+          if (slotRows.length >= 3) break;
+        }
+        matches[opportunity.opportunity_id] = { request, slots: slotRows, error: slotRows.length ? '' : 'no-slot' };
+      }));
+      if (active) setUnmetMatches(matches);
+    })();
+    return () => { active = false; };
+  }, [business?.slug, growthOpportunities, growthRequests, todayDate]);
 
   const bookingCustomerName = bookingCustomerMode === 'existing' ? bookingSelectedCustomer?.name : bookingNewName.trim();
   const bookingCustomerPhone = bookingCustomerMode === 'existing' ? bookingSelectedCustomer?.phone : bookingNewPhone.trim();
@@ -811,11 +858,13 @@ export default function OwnerPanel() {
         p_from: dashboardRangeKeys[0], p_through: dashboardRangeKeys[1],
       });
       if (error) throw error;
-      const [requestsResult, opportunitiesResult] = await Promise.all([
+      const [requestsResult, waitlistResult, opportunitiesResult] = await Promise.all([
         supabase.rpc('growth_owner_list_requests'),
+        supabase.rpc('owner_waitlist_list', { p_status: 'open', p_limit: 50 }),
         supabase.rpc('growth_owner_list_opportunities'),
       ]);
       setGrowthRequests(requestsResult.data || []);
+      setWaitlistRows(waitlistResult.error ? [] : (waitlistResult.data || []));
       const opportunities = opportunitiesResult.data || [];
       setGrowthOpportunities(opportunities);
       if (['barber','beauty'].includes(business?.business_type)) await loadBehavioralSmartFillRankings(opportunities);
@@ -1813,69 +1862,94 @@ export default function OwnerPanel() {
                         if (action.status === 'dismissed' || action.status === 'completed') return false;
                         if (action.status === 'snoozed' && action.snoozedUntil && new Date(action.snoozedUntil).getTime() > new Date(recommendationNow).getTime()) return false;
                         return true;
-                      }).map(opportunity => {
+                      }).filter((opportunity, index, visible) => {
+                        if (opportunity.opportunity_type === 'cancelled_slot') {
+                          const key = `${opportunity.service_id}-${opportunity.opportunity_date}-${opportunity.opportunity_start}`;
+                          return visible.findIndex(item => item.opportunity_type === 'cancelled_slot'
+                            && `${item.service_id}-${item.opportunity_date}-${item.opportunity_start}` === key) === index;
+                        }
+                        if (opportunity.opportunity_type === 'unmet_demand') {
+                          const request = growthRequests.find(item => item.status === 'open'
+                            && ((opportunity.service_id && item.service_id === opportunity.service_id)
+                              || (opportunity.session_id && item.session_id === opportunity.session_id)));
+                          return !request || visible.findIndex(item => {
+                            if (item.opportunity_type !== 'unmet_demand') return false;
+                            const itemRequest = growthRequests.find(candidate => candidate.status === 'open'
+                              && ((item.service_id && candidate.service_id === item.service_id)
+                                || (item.session_id && candidate.session_id === item.session_id)));
+                            return itemRequest?.request_id === request.request_id;
+                          }) === index;
+                        }
+                        return true;
+                      }).slice(0,30).map(opportunity => {
                         const service = opportunity.service_id ? serviceById.get(opportunity.service_id) : null;
-                        const barberRankings = ['barber','beauty'].includes(business?.business_type)
+                        const rankings = ['barber','beauty'].includes(business?.business_type)
                           ? (barberSmartFillRankings[opportunity.opportunity_id] || [])
                           : [];
-                        const eligible = barberRankings.length > 0
-                          ? barberRankings.map(ranking => customerSummaries.find(customer => customer.id === ranking.customer_id)).filter(Boolean)
-                          : customerSummaries.filter(customer => opportunity.eligible_customer_ids?.includes(customer.id)
-                            || (!opportunity.eligible_customer_ids?.length && customer.services?.includes(service?.name)));
-                        return (
-                          <article key={opportunity.opportunity_id} className="rounded-xl border border-[#e4d8d0] p-4">
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div>
-                                <p className="text-xs font-semibold text-[#704454]">{opportunity.opportunity_type==='cancelled_slot'?'מקום שהתפנה':opportunity.opportunity_type==='unmet_demand'?'ביקוש שלא מולא':opportunity.opportunity_type==='low_occupancy'?'אחוזי תפוסה נמוכים':'לקוח חוזר פוטנציאלי'}</p>
-                                <h4 className="mt-1 text-sm font-semibold">{service?.name || 'שירות/כיתה'} · {opportunity.opportunity_date ? formatJerusalemDate(opportunity.opportunity_date,{day:'numeric',month:'long'}) : 'מועד חדש'}</h4>
-                                <p className="mt-1 text-xs leading-5 text-[#806c6e]">{opportunity.explanation}</p>
-                                <p className="mt-1 text-xs text-[#806c6e]">ערך משוער לפי מחירון: {opportunity.estimated_value ? formatCurrency(Number(opportunity.estimated_value)) : 'לא זמין'} · מצב: {opportunity.opportunity_status}</p>
+                        if (opportunity.opportunity_type === 'cancelled_slot') {
+                          const firstRanking = rankings.find(ranking => ranking.communication_consent === true) || rankings[0];
+                          const firstCustomer = firstRanking ? customerSummaries.find(customer => customer.id === firstRanking.customer_id) : null;
+                          const manual = Boolean(manualCancelledCandidates[opportunity.opportunity_id]);
+                          return (
+                            <article key={opportunity.opportunity_id} className="rounded-xl border border-[#e4d8d0] p-4">
+                              <p className="text-xs font-semibold text-[#704454]">מקום שהתפנה</p>
+                              <h4 className="mt-1 text-sm font-semibold">{service?.name || 'שירות'} · {opportunity.opportunity_date ? formatJerusalemDate(opportunity.opportunity_date,{weekday:'long',day:'numeric',month:'long'}) : 'מועד חדש'} · {String(opportunity.opportunity_start || '').slice(0,5)}</h4>
+                              {firstCustomer && firstRanking ? (
+                                <div className="mt-3 rounded-lg bg-[#f8f3ef] p-3">
+                                  <p className="text-sm font-semibold text-[#4c2031]">המלצה: {firstCustomer.name}</p>
+                                  <p className="mt-1 text-xs leading-5 text-[#806c6e]">{Number(firstRanking.service_preference_score) >= 20
+                                    ? 'טיפלה בשירות זה בעבר והשעה מתאימה להעדפותיה.'
+                                    : Number(firstRanking.preferred_weekday_score) >= 20
+                                      ? 'מועד זה תואם לדפוס הביקורים הקבוע שלה.'
+                                      : 'הלקוחה נמצאת בין המתאימות ביותר לשעה זו.'}</p>
+                                </div>
+                              ) : <p className="mt-3 rounded-lg bg-[#f8f3ef] p-3 text-xs text-[#806c6e]">אין כרגע לקוח מורשה ומותאם לשעה זו.</p>}
+                              <div className="mt-3 flex flex-wrap gap-2">
+                                <button type="button" disabled={!firstCustomer || firstRanking?.communication_consent !== true} onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'automatic_refill')} className="min-h-11 rounded-lg bg-[#315145] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">מילוי אוטומטי</button>
+                                <button type="button" onClick={() => setManualCancelledCandidates(current => ({...current,[opportunity.opportunity_id]:true}))} className="min-h-11 rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">מילוי ידני</button>
+                                <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'regular_booking')} className="min-h-11 rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454]">השאר פנוי להזמנה</button>
+                                <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'personal_lock')} className="min-h-11 rounded-lg border border-[#b57668] px-3 py-2 text-xs font-medium text-[#7d433f]">נעילת השעה</button>
                               </div>
-                              <div className="flex flex-wrap gap-2">
-                                {opportunity.opportunity_type==='cancelled_slot' ? (
-                                  <>
-                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'automatic_refill')} className="rounded-lg bg-[#315145] px-3 py-2 text-xs font-semibold text-white">מילוי אוטומטי</button>
-                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'manual_refill')} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">מילוי ידני לפי דירוג</button>
-                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'regular_booking')} className="rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454]">פתוח להזמנה רגילה</button>
-                                    <button type="button" onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'personal_lock')} className="rounded-lg border border-[#b57668] px-3 py-2 text-xs font-medium text-[#7d433f]">נעילה לשימוש אישי</button>
-                                    <button type="button" onClick={() => void reopenCancelledSlot(opportunity.opportunity_id)} className="rounded-lg px-3 py-2 text-xs font-medium text-[#704454] underline underline-offset-4">פתיחה מחדש</button>
-                                  </>
-                                ) : (
-                                  <>
-                                    <button type="button" onClick={() => updateRecommendationAction(opportunity,'snoozed')} className="rounded-lg border border-[#cdbdad] px-3 py-2 text-xs font-medium text-[#704454]">דחייה זמנית</button>
-                                    <button type="button" onClick={() => updateRecommendationAction(opportunity,'dismissed')} className="rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454]">התעלמות</button>
-                                    <button type="button" onClick={() => updateRecommendationAction(opportunity,'completed')} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">סימון כהושלם</button>
-                                    <button type="button" onClick={() => createOfferLink(opportunity)} className="rounded-lg border border-[#b8c8b6] px-3 py-2 text-xs font-medium text-[#315145]">יצירת קישור הצעה</button>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                            {barberRankings.length > 0 && (
-                              <div className="mt-3 space-y-2" aria-label="דירוג לקוחות מומלצים">
-                                {barberRankings.map((ranking, index) => {
+                              {manual && <div className="mt-3 space-y-2" aria-label="מועמדים נוספים למילוי ידני">
+                                {rankings.slice(1).map(ranking => {
                                   const customer = customerSummaries.find(item => item.id === ranking.customer_id);
                                   if (!customer) return null;
-                                  return (
-                                    <div key={ranking.customer_id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#f8f3ef] px-3 py-3">
-                                      <div>
-                                        <p className="text-xs font-semibold text-[#704454]">#{index+1} · {customer.name} · ציון התאמה {Number(ranking.ranking_score).toFixed(1)}/100</p>
-                                        <p className="mt-1 text-xs leading-5 text-[#806c6e]">{ranking.explanation_he}</p>
-                                        <p className="mt-1 text-[11px] text-[#806c6e]">יום {Number(ranking.preferred_weekday_score)} · שעה {Number(ranking.preferred_hour_score)} · שירות {Number(ranking.service_preference_score)} · מרווח {Number(ranking.average_interval_score)} · ביקור צפוי {Number(ranking.next_visit_score)} · שכיחות {Number(ranking.frequency_score)} · ביטולים {Number(ranking.cancellation_score)} · no-show {Number(ranking.no_show_score)} · רשימת המתנה {Number(ranking.waitlist_score)} · תקשורת {Number(ranking.communication_consent_score)}</p>
-                                      </div>
-                                      <button type="button" onClick={()=>prepareWhatsApp(opportunity,customer)} className="rounded-lg bg-[#f5ede7] px-3 py-2 text-xs text-[#704454]">הכנת הצעה · {customer.name}</button>
-                                    </div>
-                                  );
+                                  return <button key={ranking.customer_id} type="button" disabled={ranking.communication_consent !== true} onClick={() => void decideCancelledSlot(opportunity.opportunity_id,'manual_refill',customer.id)} className="min-h-11 w-full rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-right text-xs font-medium text-[#704454] disabled:opacity-50">{customer.name}{ranking.communication_consent !== true ? ' · ללא אישור תקשורת' : ''}</button>;
                                 })}
-                              </div>
-                            )}
-                            <div className="mt-3 flex flex-wrap gap-2">
-                              {barberRankings.length === 0 && eligible.slice(0,4).map(customer => (
-                                <button key={customer.id} type="button" onClick={()=>prepareWhatsApp(opportunity,customer)} className="rounded-lg bg-[#f5ede7] px-3 py-2 text-xs text-[#704454]">הכנת WhatsApp · {customer.name}</button>
-                              ))}
-                              {eligible.length===0 && barberRankings.length===0 && <p className="text-xs text-[#806c6e]">אין לקוח היסטורי מתאים ללא נתונים נוספים. יש לבדוק את בקשות הביקוש.</p>}
-                            </div>
-                          </article>
-                        );
+                                {rankings.length <= 1 && <p className="text-xs text-[#806c6e]">אין מועמדים נוספים.</p>}
+                              </div>}
+                            </article>
+                          );
+                        }
+                        if (opportunity.opportunity_type === 'unmet_demand') {
+                          const match = unmetMatches[opportunity.opportunity_id];
+                          const request = match?.request;
+                          const waitlist = request ? waitlistRows.find(row => row.request_id === request.request_id) : null;
+                          const consent = waitlist?.offer_consent === true;
+                          const selectedIndex = unmetMatchIndices[opportunity.opportunity_id] || 0;
+                          const slot = match?.slots?.[selectedIndex] || null;
+                          const canOffer = Boolean(request && consent && slot);
+                          const offerOpportunity = slot ? {...opportunity,opportunity_date:slot.date,opportunity_start:slot.start,opportunity_end: (() => {
+                            const parts = slot.start.split(':').map(Number); const endMinutes = parts[0]*60+parts[1]+Number(service?.duration_minutes||30); return `${String(Math.floor(endMinutes/60)).padStart(2,'0')}:${String(endMinutes%60).padStart(2,'0')}`;
+                          })()} : opportunity;
+                          return (
+                            <article key={opportunity.opportunity_id} className="rounded-xl border border-[#e4d8d0] p-4">
+                              <p className="text-xs font-semibold text-[#704454]">ביקוש לקוח שלא מולא</p>
+                              {request ? <>
+                                <h4 className="mt-1 text-sm font-semibold">{request.customer_name} · {service?.name || 'שירות מבוקש'}</h4>
+                                {slot ? <p className="mt-2 rounded-lg bg-[#f8f3ef] p-3 text-sm font-semibold text-[#4c2031]">תור מתאים: {formatJerusalemDate(slot.date,{weekday:'long',day:'numeric',month:'long'})} · {slot.start}</p>
+                                  : <p className="mt-2 rounded-lg bg-[#f8f3ef] p-3 text-xs text-[#806c6e]">{match?.error === 'no-request' ? 'לא נמצאה בקשת לקוח פתוחה לשירות זה.' : 'אין כרגע תור פנוי שמתאים לבקשה.'}</p>}
+                                {!consent && <p className="mt-2 text-xs text-[#843e47]">הלקוח לא אישר הצעת תור, ולכן השליחה אינה זמינה.</p>}
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  <button type="button" disabled={!canOffer} onClick={() => void createOfferLink(offerOpportunity)} className="min-h-11 rounded-lg bg-[#315145] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">שליחת הצעה</button>
+                                  <button type="button" disabled={!match?.slots?.length || match.slots.length < 2} onClick={() => setUnmetMatchIndices(current => ({...current,[opportunity.opportunity_id]:((current[opportunity.opportunity_id]||0)+1)%match.slots.length}))} className="min-h-11 rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-medium text-[#704454] disabled:opacity-50">בחירת זמן אחר</button>
+                                  <button type="button" onClick={() => void updateRecommendationAction(opportunity,'snoozed')} className="min-h-11 rounded-lg border border-[#cdbdad] px-3 py-2 text-xs font-medium text-[#704454]">השאר ברשימת המתנה</button>
+                                </div>
+                              </> : <p className="mt-2 text-xs text-[#806c6e]">לא נמצאה בקשת לקוח פתוחה עבור השירות הזה.</p>}
+                            </article>
+                          );
+                        }
+                        return null;
                       })}
                     </section>
                     <section className="rounded-xl border border-[#e9ddd6] bg-[#faf6f2] p-4">
@@ -1894,10 +1968,6 @@ export default function OwnerPanel() {
                         {growthOpportunities[0] && <button type="button" onClick={()=>openWhatsAppPreview(growthOpportunities[0])} className="mt-3 rounded-lg bg-[#315145] px-4 py-2.5 text-sm font-semibold text-white">פתיחת WhatsApp ידנית</button>}
                       </section>
                     )}
-                    <section className="rounded-xl border border-[#e9ddd6] bg-[#faf6f2] p-4">
-                      <h3 className="text-sm font-semibold">בקשות לקוחות שלא מולאו</h3>
-                      {growthRequests.length===0 ? <p className="mt-2 text-xs text-[#806d70]">אין בקשות שהתקבלו כרגע.</p> : <ul className="mt-2 space-y-2">{growthRequests.slice(0,10).map(request=>(<li key={request.request_id} className="rounded-lg bg-white p-3 text-xs"><p>{request.customer_name} · {request.status}</p><p className="mt-1 text-[#806d70]">העדפה: {request.communication_preference} · תוקף: {formatJerusalemDate(jerusalemDateKey(new Date(request.expires_at)),{day:'numeric',month:'short'})}</p></li>))}</ul>}
-                    </section>
                   </div>
                 </section>
               )}
