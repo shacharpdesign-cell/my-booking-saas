@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 
 const browser=await chromium.launch({headless:true});const results=[];
 for(const [businessType,slug,email,password,serviceName,customerName,phone] of [
- ['barber','barber-reliable-r20n5el','barber-reliable-r20n5el@example.test','Reliable!r20n5el2026','תספורת ועיצוב','לקוח בדיקת גילוח אמיתי','0500001001'],
- ['beauty','beauty-reliable-b20sb5z','beauty-reliable-b20sb5z@example.test','Reliable!b20sb5z2026','ניקוי עמוק לפנים','לקוחה בדיקת יופי אמיתית','0500001002'],
+ ['barber','barber-reliable-r20n5el','barber-reliable-r20n5el@example.test',process.env.BARBER_RELIABLE_PASSWORD,'תספורת ועיצוב','לקוח בדיקת גילוח אמיתי','0500001001'],
+ ['beauty','beauty-reliable-b20sb5z','beauty-reliable-b20sb5z@example.test',process.env.BEAUTY_RELIABLE_PASSWORD,'ניקוי עמוק לפנים','לקוחה בדיקת יופי אמיתית','0500001002'],
 ]){
  const before=execFileSync('docker',['exec','supabase_db_booking-fullstack-isolated','psql','-U','postgres','-d','postgres','-Atc',`SELECT count(*) FROM public.appointments WHERE profile_id=(SELECT id FROM public.profiles WHERE slug='${slug}') AND customer_name='${customerName}';`],{encoding:'utf8'}).trim();
  const context=await browser.newContext({viewport:{width:390,height:844}});const page=await context.newPage();const captures=[];page.on('response',async response=>{if(response.url().includes('/api/bookings'))captures.push({status:response.status(),body:await response.text().catch(()=>'')})});

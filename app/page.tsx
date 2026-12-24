@@ -11,9 +11,11 @@ import { isBusinessType } from '../lib/businessModules.mjs';
 type AuthMode = 'login' | 'signup' | 'forgot' | 'recovery';
 type Message = { type: 'success' | 'error'; text: string } | null;
 
+const pendingSignupRequests = new Map<string, Promise<{ alreadyCompleted: boolean; profileId?: string }>>();
+
 async function completePendingSignup(user: User, accessTokenOverride?: string) {
   const pending = user.user_metadata?.booking_signup;
-  if (!pending) return;
+  if (!pending) return { alreadyCompleted: true };
   const accessToken = accessTokenOverride;
   if (!accessToken) {
     const supabase = getSupabase();
@@ -31,16 +33,34 @@ async function completePendingSignup(user: User, accessTokenOverride?: string) {
     throw new Error('פרטי פתיחת העסק אינם תקינים. יש לפנות לתמיכה.');
   }
 
-  const response = await fetch('/api/auth/complete-signup', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    cache: 'no-store',
-    body: JSON.stringify({ bookingSignup: { business_name: name, slug, business_type: type }, onboarding_draft: sanitizeOnboardingDraft(pending.onboarding_draft) }),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'החשבון נוצר אך פתיחת העסק לא הושלמה.');
-  if (result.completed !== true || result.verified !== true) throw new Error('פתיחת העסק לא הושלמה במלואה. אפשר לנסות שוב.');
-  return true;
+  const existingRequest = pendingSignupRequests.get(accessToken);
+  if (existingRequest) return existingRequest;
+
+  const request = (async () => {
+    const response = await fetch('/api/auth/complete-signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+      body: JSON.stringify({ bookingSignup: { business_name: name, slug, business_type: type }, onboarding_draft: sanitizeOnboardingDraft(pending.onboarding_draft) }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'החשבון נוצר אך פתיחת העסק לא הושלמה.');
+    if (result.completed !== true || result.verified !== true) throw new Error('פתיחת העסק לא הושלמה במלואה. אפשר לנסות שוב.');
+
+    const supabase = getSupabase();
+    const metadataResult = await supabase.auth.updateUser({ data: { booking_signup: null } });
+    if (metadataResult.error) throw new Error('פתיחת העסק אומתה אך סימון ההשלמה לא נשמר. יש להיכנס מחדש.');
+
+    try { localStorage.removeItem('mybooking-three-step-onboarding'); } catch {}
+    return { alreadyCompleted: result.alreadyCompleted === true, profileId: result.profileId };
+  })();
+
+  pendingSignupRequests.set(accessToken, request);
+  try {
+    return await request;
+  } finally {
+    pendingSignupRequests.delete(accessToken);
+  }
 }
 
 export default function Home() {
@@ -67,9 +87,15 @@ export default function Home() {
             if (error || !data.session?.user) return;
             window.history.replaceState(null, '', window.location.pathname);
             try {
-              await completePendingSignup(data.session.user, data.session.access_token);
+              const pendingDraft=sanitizeOnboardingDraft(data.session.user.user_metadata?.booking_signup?.onboarding_draft);
+              const completion=await completePendingSignup(data.session.user, data.session.access_token);
               window.history.replaceState(null, '', window.location.pathname);
-              router.replace('/panel');
+              if(pendingDraft&&!completion.alreadyCompleted){
+                setMode('signup');
+                setWizardComplete({...pendingDraft,businessType:pendingDraft.businessType==='beauty'?'beauty':'barber',services:pendingDraft.services.map((service:{key:string;name:string;duration:number;price:number})=>({...service,key:service.key||'service'}))});
+              }else{
+                router.replace('/panel');
+              }
             } catch (profileError) {
               setMessage({ type: 'error', text: profileError instanceof Error ? profileError.message : 'פתיחת העסק לא הושלמה.' });
             }
@@ -84,14 +110,7 @@ export default function Home() {
           return;
         }
         if (event === 'SIGNED_IN' && session?.user && !window.location.hash.includes('access_token=')) {
-          const wizardInProgress=Boolean(localStorage.getItem('mybooking-three-step-onboarding')||session.user?.user_metadata?.booking_signup?.onboarding_draft);
-          try {
-            await completePendingSignup(session.user, session.access_token);
-          } catch (profileError) {
-            setMessage({ type: 'error', text: profileError instanceof Error ? profileError.message : 'פתיחת העסק לא הושלמה.' });
-            return;
-          }
-          if (!wizardInProgress) router.replace('/panel');
+          return;
         }
       });
       unsubscribe = () => data.subscription.unsubscribe();
@@ -150,14 +169,14 @@ export default function Home() {
         });
         const loginResult = await loginResponse.json();
         if (!loginResponse.ok) throw new Error(loginResult.error || 'התחברות נכשלה. נסי שוב.');
+        const pendingDraft=sanitizeOnboardingDraft(loginResult.user?.user_metadata?.booking_signup?.onboarding_draft);
         const loginSession = await supabase.auth.setSession({ access_token: loginResult.accessToken, refresh_token: loginResult.refreshToken });
         if (loginSession.error) console.error('beauty_login_set_session_error',{code:loginSession.error.code||null,message:loginSession.error.message||null,status:loginSession.error.status||null});
         if (loginSession.error || !loginSession.data.session?.user) {
           throw new Error('ההתחברות לא נשמרה. יש להתחבר שוב.');
         }
-        await completePendingSignup(loginSession.data.session.user, loginSession.data.session.access_token);
-        const pendingDraft=sanitizeOnboardingDraft(loginSession.data.session.user.user_metadata?.booking_signup?.onboarding_draft);
-        if(pendingDraft){
+        const completion=await completePendingSignup(loginSession.data.session.user, loginSession.data.session.access_token);
+        if(pendingDraft&&!completion.alreadyCompleted){
           const type: 'barber'|'beauty'=pendingDraft.businessType==='beauty'?'beauty':'barber';
           setMode('signup');
           setWizardComplete({

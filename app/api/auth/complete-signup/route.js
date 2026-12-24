@@ -51,14 +51,10 @@ export async function POST(request) {
       if (rpcResult.error || !rpcResult.data?.verified) {
         return json({ error:'פתיחת העסק לא הושלמה והנתונים לא אומתו.' },409);
       }
-      return json({ completed:true, verified:true, profileId:rpcResult.data.profile_id });
+      return json({ completed:true, verified:true, alreadyCompleted:rpcResult.data.already_completed === true, profileId:rpcResult.data.profile_id });
     }
 
-    if (!draft || typeof draft !== 'object') {
-      const fallback=await supabase.rpc('complete_owner_onboarding',{p_business_name:name,p_slug:slug,p_business_type:type});
-      if(fallback.error||fallback.data!==true) return json({error:'פתיחת העסק לא הושלמה.'},409);
-      return json({completed:true,verified:true});
-    }
+    return json({ error:'פרטי ההשלמה אינם תקינים.' },400);
 
 
   } catch {

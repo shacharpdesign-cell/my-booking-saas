@@ -18,6 +18,7 @@ import { isSecureStudioLumaDemoOwner } from '../../lib/demoOwnerAuthorization.mj
 import { buildBookingWhatsAppMessage, buildWhatsAppUrl, normalizeIsraeliPhone } from '../../lib/whatsapp.mjs';
 import { calculateAnalytics } from '../../lib/smartGrowth.mjs';
 import CustomerMigrationPanel from './CustomerMigrationPanel';
+
 import {
   JERUSALEM_TIME_ZONE,
   dateKeyAtNoon,
@@ -27,6 +28,10 @@ import {
   shiftDateKey,
   weekStarting,
 } from '../../lib/panelDateFormatting.mjs';
+
+function offerExpiresAtIso() {
+  return new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+}
 
 function createManagementToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -967,7 +972,7 @@ export default function OwnerPanel() {
         p_appointment_date: opportunity.opportunity_date || null,
         p_appointment_start: opportunity.opportunity_start || null,
         p_appointment_end: opportunity.opportunity_end || null,
-        p_expires_at: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+        p_expires_at: offerExpiresAtIso(),
       });
       if (error || !data) throw error || new Error('Offer rejected');
       const offerUrl = `${window.location.origin}/offer/#${token}`;
