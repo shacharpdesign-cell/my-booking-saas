@@ -47,7 +47,11 @@ export async function POST(request) {
     return json({ error: 'בדקו את פרטי ההזמנה ונסו שוב.' }, 400);
   }
 
-  const clientAddress = getTrustedClientIp(request.headers, process.env.VERCEL === '1');
+  const localSupabaseUrl = process.env.PHASE2_LOCAL_SUPABASE_URL;
+  const isExplicitLocalEnvironment = localSupabaseUrl === 'http://127.0.0.1:55421'
+    || localSupabaseUrl === 'http://localhost:55421';
+  const clientAddress = getTrustedClientIp(request.headers, process.env.VERCEL === '1')
+    || (isExplicitLocalEnvironment ? '127.0.0.1' : '');
   const rateLimitSecret = process.env.BOOKING_RATE_LIMIT_SECRET;
   if (!clientAddress || !rateLimitSecret || Buffer.byteLength(rateLimitSecret) < 32) {
     return json({ error: 'שירות ההזמנות אינו מוגדר כראוי.' }, 503);
@@ -105,7 +109,10 @@ export async function POST(request) {
       resultCode,
       ...(resultCode === 'BOOKED' ? { managementToken } : {}),
     }, status);
-  } catch {
+  } catch (error) {
+    const failureClass = error?.code || error?.cause?.code
+      || (error instanceof Error ? error.message : 'DATABASE_ERROR');
+    console.error('Public booking database failure', failureClass);
     return json({ error: 'לא ניתן להשלים את ההזמנה כרגע. נסו שוב.' }, 503);
   }
 }
