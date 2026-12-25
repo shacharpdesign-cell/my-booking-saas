@@ -1,6 +1,17 @@
 -- Synthetic public-schema baseline for the isolated local Supabase stack only.
 -- Supabase-managed Auth objects, roles, schemas, and policies are never replaced.
 
+DO $roles$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='booking_executor') THEN
+    CREATE ROLE booking_executor NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='booking_api') THEN
+    CREATE ROLE booking_api NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+  END IF;
+END
+$roles$;
+
 CREATE TABLE public.profiles (
   id uuid PRIMARY KEY,
   business_name text NOT NULL,
