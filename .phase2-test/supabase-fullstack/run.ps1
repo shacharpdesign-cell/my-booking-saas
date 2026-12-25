@@ -1,4 +1,5 @@
-param([switch]$SkipNotificationAutomation)
+param([switch]$SkipNotificationAutomation,[switch]$ProvisionOwnerOnly)
+$script:keepStackRunning = $false
 
 $ErrorActionPreference = 'Stop'
 $projectId = 'booking-fullstack-isolated'
@@ -365,7 +366,7 @@ function Invoke-LocalSupabaseFullStackE2E {
   $ownerSlug = "local-e2e-$runTag"
   $adminId = New-LocalAuthUser $adminEmail $adminPassword $serviceRoleKey
   $crossTenantId = New-LocalAuthUser $crossTenantEmail $crossTenantPassword $serviceRoleKey
-  $script:ownerId = if ($SkipNotificationAutomation) {
+  $script:ownerId = if ($SkipNotificationAutomation -or $ProvisionOwnerOnly) {
     New-LocalAuthUser $ownerEmail $ownerPassword $serviceRoleKey
   } else {
     'a0000000-0000-4000-8000-000000000001'
@@ -377,11 +378,6 @@ INSERT INTO public.profiles
 VALUES
   ('$crossTenantId', 'SYNTHETIC CROSS TENANT', 'cross-tenant-$runTag',
    'barber', 'active', '{}'::jsonb);
-INSERT INTO public.profiles
-  (id,business_name,slug,business_type,business_status,weekly_hours,slot_interval_minutes)
-SELECT au.id,'$ownerName','$ownerSlug','barber','active','{}'::jsonb,15
-FROM auth.users au WHERE au.email='$ownerEmail'
-ON CONFLICT(id) DO UPDATE SET business_name=EXCLUDED.business_name,slug=EXCLUDED.slug,business_type='barber',business_status='active';
 INSERT INTO public.booking_policies(profile_id,lead_time_minutes,advance_booking_days,buffer_minutes,reschedule_notice_hours)
 SELECT id,0,365,0,24 FROM public.profiles WHERE id='$crossTenantId'
 ON CONFLICT(profile_id) DO UPDATE SET lead_time_minutes=0,advance_booking_days=365,buffer_minutes=0,reschedule_notice_hours=24;
@@ -427,6 +423,39 @@ WHERE id = 'a0000000-0000-4000-8000-000000000002';
   $env:PHASE2_LOCAL_OWNER_PASSWORD = $ownerPassword
   $env:PHASE2_LOCAL_OWNER_NAME = $ownerName
   $env:PHASE2_LOCAL_OWNER_SLUG = $ownerSlug
+  if ($ProvisionOwnerOnly) {
+    $loginBody = @{email=$ownerEmail;password=$ownerPassword}|ConvertTo-Json -Compress
+    $login = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:55421/auth/v1/token?grant_type=password' -Headers @{apikey=$anonKey} -ContentType 'application/json' -Body $loginBody
+    $rpcBody = @{p_business_name=$ownerName;p_slug=$ownerSlug;p_business_type='barber'}|ConvertTo-Json -Compress
+    $rpcHeaders = @{apikey=$anonKey;Authorization="Bearer $($login.access_token)"}
+    $rpc = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:55421/rest/v1/rpc/complete_owner_onboarding' -Headers $rpcHeaders -ContentType 'application/json' -Body $rpcBody
+    if ($rpc -ne $true) { throw 'Synthetic owner onboarding RPC did not create the profile' }
+
+    $profile = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:55421/rest/v1/profiles?select=id,business_name,slug,business_type&slug=eq.$ownerSlug" -Headers $rpcHeaders
+    if ($profile.Count -ne 1 -or $profile[0].id -ne $script:ownerId) { throw 'Synthetic owner profile UUID does not match the Auth owner UUID' }
+
+    $credentialDir = 'C:\secure-release'
+    $credentialFile = Join-Path $credentialDir 'isolated-smart-fill-owner.txt'
+    New-Item -ItemType Directory -Path $credentialDir -Force | Out-Null
+    Set-Content -LiteralPath $credentialFile -Encoding UTF8 -NoNewline -Value "Email=$ownerEmail`r`nPassword=$ownerPassword`r`nURL=http://127.0.0.1:3188/panel`r`nAuth UUID=$script:ownerId`r`nProfile UUID=$($profile[0].id)`r`n"
+
+    $script:keepStackRunning = $true
+    $env:NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:55421'
+    $env:NEXT_PUBLIC_SUPABASE_ANON_KEY = $anonKey
+    $env:PILOT_MAINTENANCE_MODE = 'false'
+    $app = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d','/c','npm.cmd','run','dev','--','--hostname','127.0.0.1','--port','3188' -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    do {
+      try { $healthy = (Invoke-WebRequest -Uri 'http://127.0.0.1:3188/' -TimeoutSec 3 -UseBasicParsing).StatusCode -eq 200 } catch { $healthy = $false }
+      if (-not $healthy) { Start-Sleep -Seconds 1 }
+    } while (-not $healthy -and [DateTime]::UtcNow -lt $deadline)
+    if (-not $healthy) { throw 'Persistent local app did not become ready' }
+    Write-Output "OWNER_PROVISIONED=$script:ownerId"
+    Write-Output "OWNER_PROFILE=$($profile[0].id)"
+    Write-Output "OWNER_CREDENTIAL_FILE=$credentialFile"
+    Write-Output 'APP_URL=http://127.0.0.1:3188'
+    return
+  }
   $env:PHASE2_LOCAL_OWNER_ID = $script:ownerId
   $env:PHASE2_LOCAL_BOOKING_DATABASE_URL = $databaseUrl
   $env:PHASE2_LOCAL_BOOKING_DATABASE_CA = $databaseCa
@@ -434,6 +463,21 @@ WHERE id = 'a0000000-0000-4000-8000-000000000002';
   $env:PHASE2_LOCAL_TRAINER_SESSION_ID = $trainerSessionId
   $env:PHASE2_LOCAL_TEST_OUTPUT_DIR = $testOutputDir
   $env:PHASE2_E2E_TRAINER_SESSION_ID = $trainerSessionId
+
+  if ($SkipNotificationAutomation) {
+    $ownerLoginBody = @{ email=$ownerEmail; password=$ownerPassword } | ConvertTo-Json -Compress
+    $ownerLogin = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:55421/auth/v1/token?grant_type=password' -Headers @{apikey=$anonKey} -ContentType 'application/json' -Body $ownerLoginBody
+    $ownerToken = [string]$ownerLogin.access_token
+    if ($ownerToken.Length -lt 20) { throw 'Synthetic owner login did not return a valid access token' }
+    $ownerRpcBody = @{ p_business_name=$ownerName; p_slug=$ownerSlug; p_business_type='barber' } | ConvertTo-Json -Compress
+    $ownerRpcHeaders = @{ apikey=$anonKey; Authorization="Bearer $ownerToken" }
+    $ownerRpc = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:55421/rest/v1/rpc/complete_owner_onboarding' -Headers $ownerRpcHeaders -ContentType 'application/json' -Body $ownerRpcBody
+    if ($ownerRpc -ne $true) { throw 'Synthetic owner onboarding RPC did not create the profile' }
+
+    $ownerVerifySql = "SELECT id::text FROM public.profiles WHERE slug='$ownerSlug' AND id='$script:ownerId'::uuid"
+    $ownerVerify = Invoke-Docker @('exec',$script:dbContainerId,'psql','-X','-U','postgres','-d','postgres','-At','-v','ON_ERROR_STOP=1','-c',$ownerVerifySql)
+    if (($ownerVerify | Out-String).Trim() -ne $script:ownerId) { throw 'Synthetic owner profile UUID does not match the Auth owner UUID' }
+  }
 
   $playwright = Join-Path $repoRoot 'node_modules\.bin\playwright.cmd'
   if (-not (Test-Path -LiteralPath $playwright -PathType Leaf)) {
@@ -561,20 +605,16 @@ function Initialize-SyntheticDatabase {
   Invoke-LocalSqlFile 'supabase/migrations/20261226030000_owner_waitlist_offer_consent.sql'
   Invoke-LocalSqlFile 'supabase/migrations/20261226040000_owner_onboarding_starter_services.sql'
   Invoke-LocalSqlFile 'supabase/migrations/20261229000000_barber_behavioral_smart_fill.sql'
+  Invoke-LocalSqlFile 'supabase/migrations/20261234000000_branding_social_storage.sql'
+  Invoke-LocalSqlFile 'supabase/migrations/20261234100000_transactional_wizard_onboarding.sql'
   Invoke-LocalSqlFile 'docs/phase-2b/fixtures/barber-smart-fill-180x1000.sql'
   if ($SkipNotificationAutomation) {
-    Invoke-LocalSql @"
-UPDATE public.services SET profile_id=(SELECT id FROM public.profiles WHERE slug='$ownerSlug') WHERE profile_id='a0000000-0000-4000-8000-000000000001' AND id::text LIKE 'b0000000-%';
-UPDATE public.customers SET profile_id=(SELECT id FROM public.profiles WHERE slug='$ownerSlug') WHERE profile_id='a0000000-0000-4000-8000-000000000001' AND id::text LIKE 'd1000000-%';
-UPDATE public.appointments SET profile_id=(SELECT id FROM public.profiles WHERE slug='$ownerSlug') WHERE profile_id='a0000000-0000-4000-8000-000000000001' AND id::text LIKE 'd1a10000-%';
-UPDATE public.communication_preferences SET profile_id=(SELECT id FROM public.profiles WHERE slug='$ownerSlug') WHERE profile_id='a0000000-0000-4000-8000-000000000001';
-UPDATE public.booking_requests SET profile_id=(SELECT id FROM public.profiles WHERE slug='$ownerSlug') WHERE profile_id='a0000000-0000-4000-8000-000000000001' AND id::text LIKE 'd1b10000-%';
-"@
+    $null = $ownerSlug
   }
   Invoke-LocalSqlFile 'supabase/tests/barber_smart_fill.sql'
   Invoke-LocalSqlFile 'supabase/tests/waitlist_offers_readiness.sql'
   Invoke-LocalSqlFile 'supabase/tests/whatsapp_cloud_infrastructure.sql'
-  if (-not $SkipNotificationAutomation) {
+  if (-not $SkipNotificationAutomation -and -not $ProvisionOwnerOnly) {
     Invoke-LocalSqlFile 'supabase/tests/notifications_automation.sql'
     Invoke-LocalSqlFile 'supabase/tests/notification_operational_status.sql'
   }
@@ -895,7 +935,7 @@ try {
   Invoke-LocalSupabaseFullStackE2E
 } finally {
   try {
-    if ($stackAttempted) { Stop-IsolatedStack }
+    if ($stackAttempted -and -not $script:keepStackRunning) { Stop-IsolatedStack }
   } finally {
     $env:PATH = $oldPath
     if ($null -eq $oldDocker) { Remove-Item Env:PHASE2_REAL_DOCKER_EXE -ErrorAction SilentlyContinue }

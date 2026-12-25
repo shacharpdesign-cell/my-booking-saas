@@ -1,0 +1,74 @@
+name: MYBOOKING Cloud CI
+
+on:
+  push:
+    branches: ['cloud-migration/**', 'main']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mybooking-cloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-and-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/cloud-preflight.sh
+      - run: npm run lint
+      - run: npx tsc --noEmit --incremental false
+      - run: node --test lib/*.test.mjs
+      - run: npm run test:business-modules
+      - run: npm run build
+
+  mock-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: static-and-unit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- --reporter=line
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-mock-e2e
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+
+  studio-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: static-and-unit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:studio-luma-e2e -- --reporter=line
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-luma-e2e
+          path: test-results/
+          if-no-files-found: warn

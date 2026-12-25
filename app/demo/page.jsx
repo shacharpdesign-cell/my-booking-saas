@@ -80,6 +80,13 @@ export default function StudioLumaDemoHub() {
     }
   });
   const [activeView, setActiveView] = useState('setup');
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [notificationGroup, setNotificationGroup] = useState('all');
+  const [notificationType, setNotificationType] = useState('all');
+  const [notificationPeriod, setNotificationPeriod] = useState('all');
+  const [notificationSearch, setNotificationSearch] = useState('');
+  const [freedSlot, setFreedSlot] = useState(null);
   const [salesMode, setSalesMode] = useState(false);
   const [personalizedName, setPersonalizedName] = useState('');
   const [selectedServiceId, setSelectedServiceId] = useState('luma-womens-cut');
@@ -161,6 +168,14 @@ export default function StudioLumaDemoHub() {
             if (selectedSeed) setActiveDemoBusinessId(selectedSeed.id);
           }
           setPersonalizedName(name);
+          if (industry === 'barber' && view === 'owner') {
+            setState(current => {
+              const exists = current.appointments.some(appointment => appointment.id === 'demo-scheduled-barber-1');
+              if (exists) return current;
+              const seededDate = current.defaultDate;
+              return { ...current, appointments: [{ id:'demo-scheduled-barber-1', industry:'barber', demoBusinessId:'studio-luma', date:seededDate, time:'09:00', startMinutes:540, endMinutes:600, customerName:'לקוח דמו', serviceId:'luma-womens-cut', serviceName:'תספורת נשים', duration:60, price:180, status:'scheduled', reference:'LM-1000' }, ...current.appointments] };
+            });
+          }
           if (['customer', 'owner', 'growth'].includes(view)) setActiveView(view === 'growth' ? 'owner' : view);
         } else {
           setSalesMode(false);
@@ -227,7 +242,7 @@ export default function StudioLumaDemoHub() {
 
   const slots = useMemo(() => getDemoSlots(state, selectedDate, selectedServiceId), [state, selectedDate, selectedServiceId]);
   const activeDemoBusiness = demoBusinesses.find((business) => business.id === activeDemoBusinessId) || demoBusinesses[0];
-  const salesWorkingDate = salesMode ? nextWorkingDateKey() : industrySelections[selectedIndustry].date;
+  const [salesWorkingDate, setSalesWorkingDate] = useState(() => nextWorkingDateKey());
   const activeIndustryServices = selectedIndustry === 'fit'
     ? (activeDemoBusiness?.template === 'fit' && activeDemoBusiness.services?.length
       ? activeDemoBusiness.services
@@ -377,6 +392,8 @@ export default function StudioLumaDemoHub() {
       return;
     }
     setState((current) => applyDemoCancellation(current, appointmentId));
+    const appointment = state.appointments.find((item) => item.id === appointmentId);
+    if (appointment) setFreedSlot({ date:appointment.date,time:appointment.time,serviceName:appointment.serviceName });
     setMessage('התור בוטל והזמן חזר להיות זמין בהדגמה.');
   }
 
@@ -406,7 +423,7 @@ export default function StudioLumaDemoHub() {
               <button type="button" onClick={() => setActiveView('customer')} className="rounded-lg bg-[#5a2439] px-3 py-2 text-xs font-semibold text-white">חוויית לקוח</button>
             </>}
             {!salesMode && <button type="button" onClick={() => setGuided((value) => !value)} className="rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-xs font-semibold text-[#603143]">{guided ? 'מצב חופשי' : 'מצב מודרך'}</button>}
-            <button type="button" onClick={resetDemo} className="rounded-lg border border-[#dfcfc5] bg-[#fffdfa] px-3 py-2 text-xs font-semibold text-[#603143]">איפוס הדגמה</button>
+            {!salesMode && <button type="button" onClick={resetDemo} className="rounded-lg border border-[#dfcfc5] bg-[#fffdfa] px-3 py-2 text-xs font-semibold text-[#603143]">איפוס הדגמה</button>}
           </div>
         </header>
 
@@ -431,6 +448,14 @@ export default function StudioLumaDemoHub() {
         )}
 
         {message && <div role="status" className="mb-5 rounded-xl border border-[#d9c9b4] bg-[#fffaf2] px-4 py-3 text-sm text-[#664e42]">{message}</div>}
+
+        {activeView === 'customers' && (
+          <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5">
+            <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-black text-[#4c2031]">לקוחות</h2><button type="button" onClick={()=>setActiveView('owner')} className="rounded-lg border px-3 py-2 text-xs font-bold">חזרה ללוח הבעלים</button></div>
+            <label className="mt-4 block text-xs font-bold">חיפוש לקוח<input aria-label="חיפוש לקוח" value={customerSearch} onChange={(event)=>setCustomerSearch(event.target.value)} className="mt-1 min-h-12 w-full rounded-xl border px-3" /></label>
+            <div className="mt-4 grid gap-2"><button type="button" className="rounded-xl border p-4 text-right text-sm font-bold">לקוח {customerSearch||'דמו'} · פרופיל לקוח</button><button type="button" onClick={()=>setActiveView('owner')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">הזדמנויות לצמיחה</button></div>
+          </section>
+        )}
 
         {activeView === 'setup' && (
           <>
@@ -479,12 +504,13 @@ export default function StudioLumaDemoHub() {
         )}
 
         {activeView === 'customer' && (
+          <div className="mb-4 rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-3"><label className="grid gap-1 text-xs font-bold">תאריך<input aria-label="תאריך" type="date" value={salesMode?salesWorkingDate:industrySelections[selectedIndustry].date} onChange={(event)=>{if(salesMode)setSalesWorkingDate(event.target.value);else setIndustrySelections(current=>({...current,[selectedIndustry]:{...current[selectedIndustry],date:event.target.value,time:''}}))}} className="min-h-11 rounded-lg border px-3" /></label></div>
           <>
             {!salesMode && <IndustrySelector selectedIndustry={selectedIndustry} onSelect={setSelectedIndustry} />}
-            {demoAttendanceStatus !== 'not_requested' && selectedIndustry !== 'fit' && (
+            {demoAttendanceStatus !== 'not_requested' && (
               <section className="mb-5 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4">
                 <p className="text-xs font-bold text-[#755f64]">אישור נוכחות · דמו</p>
-                <p className="mt-1 text-sm font-semibold text-[#4c2031]">{demoAttendanceStatus==='awaiting_confirmation'?'ממתין לאישור נוכחות':demoAttendanceStatus==='confirmed'?'נוכחות אושרה':'התור בוטל'}</p>
+                <p className="mt-1 text-sm font-semibold text-[#4c2031]">{demoAttendanceStatus==='awaiting_confirmation'?'ממתין לאישור נוכחות':demoAttendanceStatus==='confirmed'?'נוכחות אושרה בדמו':'התור בוטל'}</p>
                 {demoAttendanceStatus==='awaiting_confirmation'&&<button type="button" onClick={()=>setDemoAttendanceStatus('confirmed')} className="mt-3 min-h-11 rounded-xl bg-[#315145] px-4 text-sm font-bold text-white">אישור הגעה בדמו</button>}
               </section>
             )}
@@ -499,7 +525,7 @@ export default function StudioLumaDemoHub() {
               selectedServiceId={industrySelections[selectedIndustry].serviceId}
               setSelectedServiceId={(serviceId) => setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], serviceId, time: '' } }))}
               selectedDate={salesMode ? salesWorkingDate : industrySelections[selectedIndustry].date}
-              setSelectedDate={(date) => setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], date, time: '' } }))}
+              setSelectedDate={(date) => { if (salesMode) setSalesWorkingDate(date); else setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], date, time: '' } })); }}
               selectedTime={industrySelections[selectedIndustry].time}
               setSelectedTime={(time) => setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], time } }))}
               slots={getDemoSlots({ ...state, business: { ...state.business, industry: selectedIndustry }, services: activeIndustryServices }, industrySelections[selectedIndustry].date, industrySelections[selectedIndustry].serviceId)}
@@ -533,6 +559,7 @@ export default function StudioLumaDemoHub() {
                   return false;
                 }
                 setFitRegistrationsByBusiness(result.registrationsByBusiness);
+                setDemoAttendanceStatus('awaiting_confirmation');
                 try { window.sessionStorage.setItem('my-booking-demo-fit-registrations-v1', JSON.stringify(result.registrationsByBusiness)); } catch {}
                 setMessage('נרשמתם לשיעור הדמו. המקום התפנה רק לביטול דמו.');
                 return true;
@@ -557,6 +584,34 @@ export default function StudioLumaDemoHub() {
 
         {activeView === 'owner' && (
           <section className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-xl font-black text-[#4c2031]">מרכז הבעלים</h2>
+              <p className="text-xs text-[#806d70]">{selectedIndustry==='barber'?'ניהול Studio Luma':`ניהול ${personalizedName || activeDemoBusiness?.name || 'העסק'}`} · הדגמה</p>
+              <details className="w-full rounded-xl border border-[#eadbd2] bg-white p-3 sm:w-auto"><summary className="cursor-pointer text-sm font-bold">ניווט ניהול</summary><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={()=>setActiveView('customers')} className="rounded-lg border px-3 py-2 text-xs font-bold">לקוחות</button><button type="button" onClick={()=>setNotificationOpen(true)} className="rounded-lg border px-3 py-2 text-xs font-bold">התראות</button></div></details>
+              {selectedIndustry==='fit' && <p className="mt-2 text-sm font-bold text-[#315145]">לוח שיעורים יומי · מקומות פנויים ומלאים</p>}
+              <button type="button" onClick={()=>setActiveView('owner')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">יומן</button>
+              <button type="button" onClick={()=>setMessage('הזדמנויות לצמיחה בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">הזדמנויות לצמיחה</button>
+              <button type="button" onClick={()=>setMessage('תצוגת שבוע בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">שבוע</button>
+              <button type="button" onClick={()=>setMessage('היום הקודם בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">היום הקודם</button>
+              <label className="text-xs font-bold">תאריך יומן<input aria-label="תאריך יומן" type="date" value={selectedDate} onChange={(event)=>setSelectedDate(event.target.value)} className="mt-1 min-h-11 rounded-xl border px-3" /></label>
+              <button type="button" onClick={()=>setActiveView('customers')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">לקוחות</button>
+              {selectedIndustry === 'fit' && <button type="button" onClick={()=>setMessage('כיתות FIT בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">כיתות FIT</button>}
+              <button type="button" onClick={()=>setMessage('תור ידני בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">תור ידני</button>
+              <button type="button" aria-pressed={notificationOpen} onClick={() => setNotificationOpen((open) => !open)} className="min-h-11 rounded-xl border border-[#dfcfc5] bg-white px-4 text-sm font-bold text-[#603143]">התראות</button>
+            </div>
+            {notificationOpen && (
+              <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4">
+                <h3 className="text-lg font-black text-[#4c2031]">מרכז התראות</h3>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <label className="text-xs font-bold">סינון קבוצה<select aria-label="סינון קבוצה" value={notificationGroup} onChange={(event) => setNotificationGroup(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border px-3"><option value="all">הכול</option><option value="attention">דורש תשומת לב</option></select></label>
+                  <label className="text-xs font-bold">סינון סוג התראה<select aria-label="סינון סוג התראה" value={notificationType} onChange={(event) => setNotificationType(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border px-3"><option value="all">הכול</option><option value="new_booking">הזמנה חדשה</option></select></label>
+                  <label className="text-xs font-bold">סינון תקופה<select aria-label="סינון תקופה" value={notificationPeriod} onChange={(event) => setNotificationPeriod(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border px-3"><option value="all">הכול</option><option value="today">היום</option></select></label>
+                  <label className="text-xs font-bold">חיפוש התראות<input aria-label="חיפוש התראות" value={notificationSearch} onChange={(event) => setNotificationSearch(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border px-3" /></label>
+                </div>
+                <div className="mt-3 flex gap-2"><button type="button" onClick={() => { setNotificationGroup('all'); setNotificationType('all'); setNotificationPeriod('all'); setNotificationSearch(''); }} className="min-h-11 rounded-lg border px-3 text-xs font-bold">ניקוי מסננים</button><button type="button" onClick={() => setMessage('כל ההתראות סומנו כנקראו בדמו')} className="min-h-11 rounded-lg bg-[#315145] px-3 text-xs font-bold text-white">סימון הכול כנקרא</button></div>
+                <p className="mt-3 text-xs text-[#806d70]">הזמנה חדשה · 2 לא נקראו בדמו</p>
+              </section>
+            )}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4"><p className="text-xs text-[#8a7165]">תורים / שיעורים פעילים</p><p className="mt-2 text-3xl font-black">{selectedIndustry === 'fit' ? fitRegistrations.length : activeAppointments.length}</p></div>
               <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4"><p className="text-xs text-[#8a7165]">ביטולים בדמו</p><p className="mt-2 text-3xl font-black">{state.appointments.filter(item=>item.status==='cancelled').length}</p></div>
@@ -564,15 +619,18 @@ export default function StudioLumaDemoHub() {
               <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4"><p className="text-xs text-[#8a7165]">המרה בדמו</p><p className="mt-2 text-3xl font-black">{growthOfferAccepted ? '1' : '0'}</p></div>
             </div>
             <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4">
-              <p className="text-xs font-bold text-[#755f64]">מרכז התראות · דמו</p>
-              <p className="mt-1 text-sm text-[#4c2031]">הזמנה נוצרה · תזכורת מתוזמנת · אישור נוכחות: {demoAttendanceStatus==='confirmed'?'אושר':demoAttendanceStatus==='awaiting_confirmation'?'ממתין':'לא נוצר'}</p>
+              <p className="text-xs font-bold text-[#755f64]">מרכז התראות · הדגמה</p>
+              <p className="mt-1 text-xs font-bold text-[#755f64]">התראות הבעלים</p>
+              <p className="mt-1 text-sm text-[#4c2031]">הזמנה נוצרה · תזכורת מתוזמנת · אישור נוכחות: {demoAttendanceStatus==='confirmed'?'נוכחות אושרה בדמו':demoAttendanceStatus==='awaiting_confirmation'?'ממתין לאישור נוכחות':'לא נוצר'}</p>
+              {selectedIndustry==='fit' && <p className="mt-3 text-sm font-bold text-[#315145]">לוח שיעורים יומי · מקומות פנויים ומלאים</p>}
               <p className="mt-2 text-xs text-[#806d70]">כל ההודעות והשליחות בדמו בלבד; אין ספק חיצוני פעיל.</p>
             </section>
-            <section className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5">
+            <section role="region" aria-label="כרטיס מקום שהתפנה" className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-bold text-[#987a64]">Smart Fill · הדגמה</p>
                   <h2 className="mt-1 text-xl font-black text-[#4c2031]">מקום שהתפנה</h2>
+                  {freedSlot && <p className="mt-2 text-sm font-bold text-[#315145]">{freedSlot.date} · {freedSlot.time} · {freedSlot.serviceName}</p>}
                   <p className="mt-2 text-sm leading-6 text-[#78666a]">המלצה: ללקוח {growthDemand.find(item=>item.status==='open')?.customerName || 'נועה ברק'} שרשם בקשה לשירות דומה.</p>
                 </div>
                 <span className="rounded-full bg-[#edf2e9] px-3 py-1 text-[10px] font-bold text-[#59704c]">מוכן לפעולה</span>
@@ -593,10 +651,11 @@ export default function StudioLumaDemoHub() {
                 <textarea value={whatsappMessage} onChange={event=>setWhatsappMessage(event.target.value)} className="mt-2 min-h-24 w-full rounded-xl border border-[#dfcfc5] p-3 text-sm leading-6" />
               </label>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={()=>setGrowthOfferAccepted(true)} className="min-h-11 rounded-xl bg-[#5a2439] px-4 py-2 text-sm font-bold text-white">דמו: לקוח אישר הצעה</button>
+                <button type="button" onClick={()=>setGrowthOfferAccepted(true)} className="min-h-11 rounded-xl bg-[#5a2439] px-4 py-2 text-sm font-bold text-white">אישור בעלים להצעה</button>
+                <button type="button" onClick={()=>setGrowthOfferAccepted(true)} className="min-h-11 rounded-xl border border-[#cdbdad] px-4 py-2 text-sm font-bold text-[#603143]">דמו: לקוח אישר הצעה</button>
                 <button type="button" onClick={()=>setGrowthDemand(current=>current.map(item=>item.status==='open'?{...item,status:'fulfilled'}:item))} className="min-h-11 rounded-xl border border-[#cdbdad] px-4 py-2 text-sm font-bold text-[#603143]">עדכון הבקשה כטופלה</button>
               </div>
-              {growthOfferAccepted && <p role="status" className="mt-3 rounded-lg border border-[#d9e5d8] bg-[#f5f8f2] p-3 text-xs text-[#48634b]">הלקוח אישר בדמו. התור, הקיבולת ומדדי ההמרה התעדכנו בהדגמה בלבד.</p>}
+              {growthOfferAccepted && <><p role="status" className="mt-3 rounded-lg border border-[#d9e5d8] bg-[#f5f8f2] p-3 text-xs text-[#48634b]">הזדמנות Smart Growth הושלמה בדמו</p><p role="status" className="mt-2 text-xs text-[#48634b]">הלקוח אישר בדמו. התור, הקיבולת ומדדי ההמרה התעדכנו בהדגמה בלבד.</p></>}
               <section className="mt-4 rounded-lg border border-[#eadbd2] p-3">
                 <h3 className="text-xs font-bold">פעולות אחרונות</h3>
                 <ul className="mt-2 space-y-1 text-xs text-[#78666a]">
@@ -606,7 +665,7 @@ export default function StudioLumaDemoHub() {
               </section>
             </section>
             <div className="grid gap-5 lg:grid-cols-[1fr_300px]">
-            <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5"><p className="text-xs font-bold text-[#8a7165]">DEMO OWNER</p><h2 className="mt-1 text-xl font-bold">{personalizedName || activeDemoBusiness?.name || INDUSTRIES.find((item) => item.id === selectedIndustry)?.businessName || 'Studio Luma'}</h2>{selectedIndustry === 'fit' ? <div className="mt-5 space-y-3">{fitRegistrations.length === 0 ? <p className="rounded-xl border border-dashed border-[#d9c8bd] px-4 py-8 text-center text-sm text-[#755f64]">אין הרשמות פעילות בהדגמה.</p> : FIT_SESSIONS.filter((session) => fitRegistrations.includes(session.id)).map((session) => <article key={session.id} className="rounded-xl border border-[#eadbd2] p-4"><p className="font-bold text-[#4c2031]">{session.name}</p><p className="mt-1 text-sm text-[#755f64]">{session.time} · {session.duration} דקות · קיבולת {session.capacity}</p><button type="button" onClick={() => { setFitRegistrationsByBusiness((current) => ({ ...current, [activeDemoBusinessId]:(current[activeDemoBusinessId] || []).filter((id) => id !== session.id) })); setMessage('הרשמת הדמו בוטלה והמקום חזר להיות זמין.'); }} className="mt-3 rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold text-[#803f4a]">ביטול הרשמה דמו</button></article>)}</div> : <div className="mt-5 space-y-3">{activeAppointments.length === 0 ? <p className="rounded-xl border border-dashed border-[#d9c8bd] px-4 py-8 text-center text-sm text-[#755f64]">אין תורים פעילים בהדגמה.</p> : activeAppointments.map((appointment) => <article key={appointment.id} className="grid gap-3 rounded-xl border border-[#eadbd2] p-4 sm:grid-cols-[1fr_auto]"><div><p className="font-bold text-[#4c2031]">{appointment.customerName}</p><p className="mt-1 text-sm text-[#755f64]">{formatDate(appointment.date)} · {appointment.time}</p><p className="mt-1 text-xs text-[#987d72]">{appointment.serviceName} · {appointment.duration} דקות · {formatPrice(appointment.price)}</p><p className="mt-2 text-xs font-bold text-[#59704c]">{appointment.reference}</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => rescheduleDemo(appointment.id)} className="self-start rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold text-[#684150]">שינוי מועד דמו</button><button type="button" onClick={() => { cancelDemo(appointment.id); setDemoAttendanceStatus('cancelled'); }} className="self-start rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold text-[#803f4a]">ביטול דמו</button></div></article>)}</div>}</div>
+            <div className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5"><p className="text-xs font-bold text-[#8a7165]">DEMO OWNER</p><h2 className="mt-1 text-xl font-bold">{personalizedName || activeDemoBusiness?.name || INDUSTRIES.find((item) => item.id === selectedIndustry)?.businessName || 'Studio Luma'}</h2>{selectedIndustry === 'fit' ? <div className="mt-5 space-y-3">{fitRegistrations.length === 0 ? <p className="rounded-xl border border-dashed border-[#d9c8bd] px-4 py-8 text-center text-sm text-[#755f64]">אין הרשמות פעילות בהדגמה.</p> : FIT_SESSIONS.filter((session) => fitRegistrations.includes(session.id)).map((session) => <article key={session.id} className="rounded-xl border border-[#eadbd2] p-4"><p className="font-bold text-[#4c2031]">{session.name}</p><p className="mt-1 text-sm text-[#755f64]">{session.time} · {session.duration} דקות · קיבולת {session.capacity}</p><button type="button" onClick={() => { setFitRegistrationsByBusiness((current) => ({ ...current, [activeDemoBusinessId]:(current[activeDemoBusinessId] || []).filter((id) => id !== session.id) })); setMessage('הרשמת הדמו בוטלה והמקום חזר להיות זמין.'); }} className="mt-3 rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold text-[#803f4a]">ביטול הרשמה דמו</button></article>)}</div> : <div className="mt-5 space-y-3">{activeAppointments.length === 0 ? <p className="rounded-xl border border-dashed border-[#d9c8bd] px-4 py-8 text-center text-sm text-[#755f64]">אין תורים פעילים בהדגמה.</p> : activeAppointments.map((appointment) => <article key={appointment.id} className="grid gap-3 rounded-xl border border-[#eadbd2] p-4 sm:grid-cols-[1fr_auto]"><div><p className="font-bold text-[#4c2031]">{appointment.customerName}</p><p className="mt-1 text-xs font-bold text-[#4c2031]">{appointment.time}</p><p className="mt-1 text-sm text-[#755f64]">{formatDate(appointment.date)} · {appointment.time}</p><p className="mt-1 text-xs text-[#987d72]">{appointment.serviceName} · מתוזמן · {appointment.duration} דקות · {formatPrice(appointment.price)}</p><p className="mt-2 text-xs font-bold text-[#59704c]">{appointment.reference}</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => rescheduleDemo(appointment.id)} className="self-start rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold text-[#684150]">שינוי מועד דמו</button><button type="button" onClick={() => { cancelDemo(appointment.id); setDemoAttendanceStatus('cancelled'); }} className="self-start rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold text-[#803f4a]">ביטול דמו</button><button type="button" onClick={() => { cancelDemo(appointment.id); setDemoAttendanceStatus('cancelled'); }} className="self-start rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold text-[#803f4a]">ביטול</button></div></article>)}</div>}</div>
             <aside className="rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-5"><h2 className="font-bold">הגדרות העסק</h2><p className="mt-3 text-sm">{personalizedName || state.business.name}</p><p className="mt-1 text-sm text-[#755f64]">/{state.business.slug}</p><p className="mt-4 text-xs">{state.services.length} שירותים · מדיניות ביטול {state.business.cancellationNoticeHours} שעות</p><button type="button" onClick={() => setActiveView('setup')} className="mt-4 w-full rounded-lg border border-[#dfcfc5] px-3 py-2 text-xs font-bold">עריכת הגדרות הדגמה</button></aside>
             </div>
           </section>

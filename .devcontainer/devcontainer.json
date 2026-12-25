@@ -1,0 +1,31 @@
+{
+  "name": "MYBOOKING Cloud Development",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "runArgs": ["--init"],
+  "forwardPorts": [3000, 3188, 3191, 55421, 55422, 55424, 55425],
+  "portsAttributes": {
+    "3000": { "label": "Next.js", "onAutoForward": "notify" },
+    "3188": { "label": "MYBOOKING isolated app", "onAutoForward": "notify" },
+    "55421": { "label": "Supabase Auth/Kong", "onAutoForward": "silent" },
+    "55422": { "label": "PostgreSQL", "onAutoForward": "silent" },
+    "55424": { "label": "Mailpit", "onAutoForward": "silent" },
+    "55425": { "label": "Storage", "onAutoForward": "silent" }
+  },
+  "postCreateCommand": "npm ci && npx playwright install --with-deps chromium && bash scripts/cloud-preflight.sh",
+  "containerEnv": {
+    "NEXT_TELEMETRY_DISABLED": "1",
+    "PILOT_MAINTENANCE_MODE": "true"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.vscode-typescript-next",
+        "ms-azuretools.vscode-docker",
+        "dbaeumer.vscode-eslint"
+      ]
+    }
+  }
+}

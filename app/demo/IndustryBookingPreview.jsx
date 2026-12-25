@@ -115,10 +115,19 @@ export default function IndustryBookingPreview({
   }, [industry]);
   const selectedService = services.find((service) => service.id === selectedServiceId);
 
+  const shiftDate = (days) => {
+    const date = new Date(`${selectedDate}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    const today = new Date().toISOString().slice(0, 10);
+    if (date.toISOString().slice(0, 10) < today) return;
+    setSelectedDate(date.toISOString().slice(0, 10));
+    setSelectedTime('');
+  };
+
   const dateControl = (
-    <label className="grid gap-2 text-sm font-semibold">תאריך
-      <input type="date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setSelectedTime(''); }} className="min-h-12 w-full rounded-xl border px-3 py-3 text-sm" />
-    </label>
+    <div className="grid gap-2 text-sm font-semibold"><span>תאריך</span>
+      <div className="flex gap-2"><button type="button" aria-label="היום הקודם" onClick={() => shiftDate(-1)} className="grid min-h-12 w-12 place-items-center rounded-xl border">›</button><input aria-label="תאריך" type="date" value={selectedDate} onChange={(event) => { const value=event.target.value; const today=new Date().toISOString().slice(0,10); if (!value || value < today) return; setSelectedDate(value); setSelectedTime(''); }} className="min-h-12 min-w-0 flex-1 rounded-xl border px-3 py-3 text-sm" /><button type="button" aria-label="היום הבא" onClick={() => shiftDate(1)} className="grid min-h-12 w-12 place-items-center rounded-xl border">‹</button></div>
+    </div>
   );
 
   const timeControl = (
@@ -265,7 +274,7 @@ export default function IndustryBookingPreview({
     if (confirmed) {
       return (<section data-industry="wellness" className="overflow-hidden bg-[#f4efe3] px-5 py-12 text-center text-[#365347] sm:rounded-[26px]"><div className="mx-auto max-w-lg"><p className="text-[10px] font-black tracking-[0.24em] text-[#7d9274]">{businessName || 'Sage & Root'} · תכני דמו</p><h2 className="mt-5 text-4xl font-black">פגישת הטיפול נקבעה</h2><p className="mt-5 text-sm leading-8">{selectedService?.name}<br />{formatDate(selectedDate)} · {selectedTime}</p><div className="mt-6 rounded-xl border border-[#d0d7c5] bg-[#fcfaf4] p-4"><p class="text-xs font-bold">אישור נוכחות · דמו</p><p className="mt-1 text-sm font-bold">{attendanceStatus==='confirmed'?'נוכחות אושרה בדמו':attendanceStatus==='awaiting_confirmation'?'ממתין לאישור נוכחות':'לא נוצר'}</p>{attendanceStatus==='awaiting_confirmation'&&<button type="button" onClick={onAttendanceConfirm} className="mt-3 min-h-11 w-full rounded-xl bg-[#5f765f] text-sm font-bold text-white">אישור הגעה בדמו</button>}</div><div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row"><button type="button" onClick={()=>onReschedule?.()} className="min-h-12 rounded-full border border-[#7d9274] px-5 text-sm font-bold">שינוי מועד דמו</button><button type="button" onClick={()=>onCancel?.()} className="min-h-12 rounded-full border border-[#7d9274] px-5 text-sm font-bold">ביטול דמו</button></div></div></section>);
     }
-    return (<section data-industry="wellness" className="overflow-hidden bg-[#f4efe3] text-[#365347] sm:rounded-[26px]"><header className="relative min-h-[420px] overflow-hidden sm:min-h-[520px]"><div className="absolute inset-0 bg-cover bg-center" style={{backgroundImage:"linear-gradient(90deg, rgba(49,74,61,0.82), rgba(49,74,61,0.12)), url('https://images.unsplash.com/photo-1544161515-4ab6ce6db874?auto=format&fit=crop&w=1600&q=88')"}} role="img" aria-label="חדר טיפול הוליסטי בדמו" /><div className="relative flex min-h-[420px] flex-col justify-end px-5 pb-9 text-[#fffaf0] sm:min-h-[520px] sm:px-10 sm:pb-12"><p className="text-[10px] font-black tracking-[0.22em] text-[#d7dec8]">HOLISTIC · WELLNESS · DEMO</p><h2 className="mt-4 text-5xl font-black sm:text-7xl">{businessName||'Sage & Root'}</h2><p className="mt-5 max-w-[520px] text-sm leading-7 text-white/85">מרחב רגוע לטיפולי רפואה משלימה והתאמה אישית. תוכן הדמו אינו ייעוץ רפואי.</p></div></header><div className="mx-auto max-w-[1180px] px-4 py-10 sm:px-8"><div className="grid gap-3 sm:grid-cols-2">{services.map((service,index)=><button key={service.id} type="button" aria-pressed={selectedServiceId===service.id} onClick={()=>{setSelectedServiceId(service.id);setSelectedTime('')}} className={`min-h-28 rounded-xl border p-4 text-right ${selectedServiceId===service.id?'border-[#5f765f] bg-[#e8eddf]':'border-[#d0d7c5] bg-[#fcfaf4]'}`}><span className="text-[10px] font-bold text-[#7d9274]">0{index+1} · {service.category}</span><strong className="mt-2 block text-lg">{service.name}</strong><span className="mt-2 block text-xs">{service.duration} דקות · {formatDemoPrice(service.price)}</span></button>)}</div><div className="mt-8 grid gap-5 lg:grid-cols-[1fr_280px]"><div className="rounded-2xl border border-[#d0d7c5] bg-[#fcfaf4] p-5"><div className="grid gap-4 sm:grid-cols-2">{dateControl}{detailsControl}</div><div className="mt-5">{timeControl}</div></div><aside className="h-fit rounded-2xl border border-[#d0d7c5] bg-[#e8eddf] p-5"><p className="text-[10px] font-black text-[#7d9274]">סיכום הטיפול</p><h3 className="mt-3 text-xl font-black">{selectedService?.name}</h3><p className="mt-3 text-xs leading-7">{formatDate(selectedDate)}<br />{selectedTime||'בחרו שעה'} · {selectedService?.duration} דקות<br />{selectedService?formatDemoPrice(selectedService.price):''}</p><button type="button" disabled={!selectedTime} onClick={()=>{if(onBook())setConfirmed(true)}} className="mt-5 min-h-12 w-full rounded-full bg-[#4e6758] text-sm font-bold text-white disabled:opacity-50">לאישור הטיפול</button></aside></div></div></section>);
+    return (<section data-industry="wellness" className="overflow-hidden bg-[#f4efe3] text-[#365347] sm:rounded-[26px]"><header className="relative min-h-[420px] overflow-hidden sm:min-h-[520px]"><div className="absolute inset-0 bg-cover bg-center" style={{backgroundImage:"linear-gradient(90deg, rgba(49,74,61,0.82), rgba(49,74,61,0.12)), url('https://images.unsplash.com/photo-1544161515-4ab6ce6db874?auto=format&fit=crop&w=1600&q=88')"}} role="img" aria-label="חדר טיפול הוליסטי בדמו" /><div className="relative flex min-h-[420px] flex-col justify-end px-5 pb-9 text-[#fffaf0] sm:min-h-[520px] sm:px-10 sm:pb-12"><p className="text-[10px] font-black tracking-[0.22em] text-[#d7dec8]">HOLISTIC · WELLNESS · DEMO</p><h2 className="mt-4 text-5xl font-black sm:text-7xl">{businessName||'Sage & Root'}</h2><p className="mt-5 max-w-[520px] text-sm leading-7 text-white/85">מרחב רגוע לטיפולי רפואה משלימה והתאמה אישית. תוכן הדמו אינו ייעוץ רפואי.</p></div></header><div className="mx-auto max-w-[1180px] px-4 py-10 sm:px-8"><div className="grid gap-3 sm:grid-cols-2">{services.map((service,index)=><button key={service.id} type="button" aria-pressed={selectedServiceId===service.id} onClick={()=>{setSelectedServiceId(service.id);setSelectedTime('')}} className={`min-h-28 rounded-xl border p-4 text-right ${selectedServiceId===service.id?'border-[#5f765f] bg-[#e8eddf]':'border-[#d0d7c5] bg-[#fcfaf4]'}`}><span className="text-[10px] font-bold text-[#7d9274]">0{index+1} · {service.category}</span><strong className="mt-2 block text-lg">{service.name}</strong><span className="mt-2 block text-xs">{service.duration} דקות · {formatDemoPrice(service.price)}</span></button>)}</div><div className="mt-8 grid gap-5 lg:grid-cols-[1fr_280px]"><div className="rounded-2xl border border-[#d0d7c5] bg-[#fcfaf4] p-5"><div className="grid gap-4 sm:grid-cols-2">{dateControl}{detailsControl}</div><div className="mt-5">{timeControl}</div></div><aside className="h-fit rounded-2xl border border-[#d0d7c5] bg-[#e8eddf] p-5"><p className="text-[10px] font-black text-[#7d9274]">סיכום הטיפול</p><h3 className="mt-3 text-xl font-black">{selectedService?.name}</h3><p className="mt-3 text-xs leading-7">{formatDate(selectedDate)}<br />{selectedTime||'בחרו שעה'} · {selectedService?.duration} דקות<br />{selectedService?formatDemoPrice(selectedService.price):''}</p><button type="button" disabled={!selectedTime} onClick={()=>{if(onBook())setConfirmed(true)}} data-testid="wellness-confirm" className="mt-5 min-h-12 w-full rounded-full bg-[#4e6758] text-sm font-bold text-white disabled:opacity-50">לאישור הטיפול</button></aside></div></div></section>);
   }
 
   if (industry === 'beauty') {
@@ -320,7 +329,7 @@ export default function IndustryBookingPreview({
                 <div className="grid gap-4 sm:grid-cols-[180px_1fr]"><div>{dateControl}</div><div>{timeControl}</div></div>
                 <div className="border-t border-[#dfd3c1] pt-6">{detailsControl}</div>
               </div>
-              <aside className="h-fit bg-[#e9dfd0] p-6"><p className="text-[10px] font-bold tracking-[0.16em] text-[#9a7b66]">סיכום הטיפול</p><h3 className="mt-3 text-xl font-black text-[#49382f]">{selectedService?.name}</h3><p className="mt-3 text-xs leading-7 text-[#75665b]">{formatDate(selectedDate)} · {selectedTime || 'בחרו שעה'}<br />{selectedService?.duration} דקות · {selectedService ? formatDemoPrice(selectedService.price) : ''}</p><button type="button" onClick={() => { const booked=onBook(); if (booked === true) setConfirmed(true); }} disabled={!selectedTime} className="mt-6 min-h-12 w-full rounded-full bg-[#49382f] px-5 py-3 text-sm font-black text-[#fffaf2] disabled:cursor-not-allowed disabled:opacity-40">לאישור הטיפול</button><p className="mt-3 text-center text-[10px] leading-5 text-[#806f62]">דמו בלבד · ללא חיוב או שליחה אמיתית</p></aside>
+              <aside className="h-fit bg-[#e9dfd0] p-6"><p className="text-[10px] font-bold tracking-[0.16em] text-[#9a7b66]">סיכום הטיפול</p><h3 className="mt-3 text-xl font-black text-[#49382f]">{selectedService?.name}</h3><p className="mt-3 text-xs leading-7 text-[#75665b]">{formatDate(selectedDate)} · {selectedTime || 'בחרו שעה'}<br />{selectedService?.duration} דקות · {selectedService ? formatDemoPrice(selectedService.price) : ''}</p><button type="button" data-testid="beauty-confirm" onClick={() => { const booked=onBook(); if (booked === true) setConfirmed(true); }} disabled={!selectedTime} className="mt-6 min-h-12 w-full rounded-full bg-[#49382f] px-5 py-3 text-sm font-black text-[#fffaf2] disabled:cursor-not-allowed disabled:opacity-40">לאישור הטיפול</button><p className="mt-3 text-center text-[10px] leading-5 text-[#806f62]">דמו בלבד · ללא חיוב או שליחה אמיתית</p></aside>
             </div>
           </section>
 
@@ -344,13 +353,6 @@ export default function IndustryBookingPreview({
       </section>
     );
   }
-
-  const shiftDate = (days) => {
-    const date = new Date(`${selectedDate}T12:00:00Z`);
-    date.setUTCDate(date.getUTCDate() + days);
-    setSelectedDate(date.toISOString().slice(0, 10));
-    setSelectedTime('');
-  };
 
   return (
     <section data-industry="barber" className="overflow-hidden bg-[#f7f1e6] text-[#3b2923] sm:rounded-[32px]">
@@ -396,8 +398,8 @@ export default function IndustryBookingPreview({
           <div className="grid gap-7 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_290px]">
             <div className="space-y-6">
               <div>
-                <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-black text-[#38231e]" htmlFor="hair-date">בחרו תאריך</label><div className="flex gap-2"><button type="button" aria-label="יום קודם" onClick={() => shiftDate(-1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">←</button><button type="button" aria-label="יום הבא" onClick={() => shiftDate(1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">→</button></div></div>
-                <input id="hair-date" type="date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setSelectedTime(''); }} className="min-h-12 w-full rounded-xl border border-[#d9cbb8] bg-white px-4 py-3 text-sm text-[#38231e]" />
+                <div className="mb-3 flex items-center justify-between gap-3"><label className="text-sm font-black text-[#38231e]" htmlFor="hair-date">בחרו תאריך</label><div className="flex gap-2"><button type="button" aria-label="היום הקודם" onClick={() => shiftDate(-1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">←</button><button type="button" aria-label="היום הבא" onClick={() => shiftDate(1)} className="grid size-11 place-items-center rounded-full border border-[#d5c2a8] text-[#765840]">→</button></div></div>
+                <input id="hair-date" type="date" aria-label="תאריך" value={selectedDate} onChange={(event) => { const value=event.target.value; const today=new Date().toISOString().slice(0,10); if (!value || value < today) return; setSelectedDate(value); setSelectedTime(''); }} className="min-h-12 w-full rounded-xl border border-[#d9cbb8] bg-white px-4 py-3 text-sm text-[#38231e]" />
               </div>
               <div>
                 <p className="mb-3 text-sm font-black text-[#38231e]">שעות זמינות</p>
