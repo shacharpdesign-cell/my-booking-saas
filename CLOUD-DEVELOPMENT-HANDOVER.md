@@ -1,0 +1,115 @@
+# MYBOOKING Cloud Development Handover
+
+## Status
+
+- Cloud source checkpoint: `cloud-migration/df06d83`
+- Local and verified Git commit: `8b88ab33dff93cbe4baf53e202effdb311dd136e`
+- Private source repository: `https://github.com/shacharpdesign-cell/my-booking-saas-backup.git`
+- Public source repository: `https://github.com/shacharpdesign-cell/my-booking-saas.git`
+- Pilot writes: disabled.
+- Cloud independence: PARTIAL. Repository, devcontainer, environment templates and workflows exist, but Actions and Codespaces execution has not been authenticated or proven.
+
+## Repository Evidence
+
+- Actual local HEAD before cloud checkpoint: `df06d8383d0ad928bbc3163bfea65c5b91cb6dcf`
+- Current cloud branch: `cloud-migration/df06d83`
+- Verified origin SHA: `8b88ab33dff93cbe4baf53e202effdb311dd136e`
+- Verified private-backup SHA: `8b88ab33dff93cbe4baf53e202effdb311dd136e`
+- Private remote branch: `dr-foundation-20261222` remains separate and unchanged during this checkpoint.
+- Historical SHA `df06d8383d0ad928bbc3163bfea65c5b91cbc690afe010c` was not found in local or reachable Git evidence.
+
+## Preserved Work
+
+- Application source and standalone sales demo.
+- Marketing assets and profitability/commercial documentation.
+- Migrations, tests, lockfiles and Supabase full-stack harness.
+- Windows release preflight preserved.
+- Linux cloud preflight added.
+- Migration 340 branding storage restored and matches baseline.
+- Demo and sales stabilization changes remain in the cloud checkpoint commit.
+- Untracked `.checkpoints/`, evidence ZIPs, screenshots and local environment files were not added.
+
+## Codespaces
+
+1. Open `https://github.com/codespaces`.
+2. Create a Codespace from `shacharpdesign-cell/my-booking-saas` on branch `cloud-migration/df06d83`.
+3. Wait for `.devcontainer/devcontainer.json` setup to finish.
+4. Run `npm ci`.
+5. Run `npm run preflight:release`.
+6. Run `npm run dev -- --hostname 0.0.0.0 --port 3000` for interactive development.
+
+Codespaces do not require the original Windows computer or Windows-specific paths.
+
+## GitHub Actions
+
+- Workflow: `cloud-ci.yml`
+  - TypeScript
+  - ESLint
+  - Unit tests
+  - Business-module tests
+  - Production build
+  - Mock Playwright E2E
+  - Studio Luma Playwright E2E
+- Workflow: `isolated-fullstack.yml`
+  - Disposable Supabase/PostgreSQL harness
+  - Migration replay
+  - Auth/RLS/full-stack E2E
+- Workflow: `private-backup.yml`
+  - Existing private backup workflow
+
+## Required GitHub Secrets
+
+No hosted credentials are required for current synthetic tests. Future Staging-only workflows must use explicitly approved secrets:
+
+- `STAGING_SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `BOOKING_DATABASE_URL`
+- `BOOKING_DATABASE_CA`
+- `BOOKING_RATE_LIMIT_SECRET`
+- `PRIVATE_BACKUP_TOKEN`
+
+Secrets must remain repository/environment secrets and must never enter source files or artifacts.
+
+## Cloud Execution Prerequisite
+
+GitHub CLI is not authenticated on the current machine. The browser device-login step is waiting at `https://github.com/login/device`.
+
+The user must complete GitHub sign-in and authorize the CLI. After authentication, run:
+
+```powershell
+& "C:\Program Files\GitHub CLI\gh.exe" auth status
+& "C:\Program Files\GitHub CLI\gh.exe" workflow run cloud-ci.yml --ref cloud-migration/df06d83
+& "C:\Program Files\GitHub CLI\gh.exe" workflow run isolated-fullstack.yml --ref cloud-migration/df06d83
+```
+
+A current GitHub Actions result cannot be reported until authentication succeeds and these workflows execute.
+
+## Cloud Commands
+
+```bash
+npm ci
+npm run preflight:release
+npm run lint
+npx tsc --noEmit --incremental false
+node --test lib/*.test.mjs
+npm run test:business-modules
+npm run build
+npm run test:e2e -- --reporter=line
+npm run test:studio-luma-e2e -- --reporter=line
+```
+
+## Remaining Work
+
+- Complete GitHub authentication and trigger workflows.
+- Initialize and verify a fresh Codespace.
+- Complete clean migration replay and Notification Scheduler fix.
+- Reproduce and resolve all 34 original E2E failures.
+- Complete Trainer API Docker/CA suite.
+- Complete Studio, FITNESS, Admin, RLS and cross-tenant acceptance.
+- Audit commits, scripts, screenshots and ZIP evidence for secrets.
+- Update the final release report using only cloud execution evidence.
+- Prepare Staging procedure without deploying or enabling writes.
+
+## Pilot Readiness
+
+NOT READY. Cloud execution is not yet proven and migration/E2E blockers remain.
