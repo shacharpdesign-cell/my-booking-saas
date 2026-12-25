@@ -505,7 +505,7 @@ export default function StudioLumaDemoHub() {
         )}
 
         {activeView === 'customer' && (
-          <> 
+          <>
             {selectedIndustry === 'fit' && salesMode && (
               <div className="mb-4 flex flex-wrap items-end gap-2 rounded-xl border border-[#eadbd2] bg-[#232626] p-3 text-white">
                 <button type="button" aria-label="היום הקודם" onClick={() => setSalesWorkingDate((current) => { const date = new Date(`${current}T12:00:00Z`); date.setUTCDate(date.getUTCDate()-1); const previous = date.toISOString().slice(0,10); return previous >= nextWorkingDateKey() ? previous : nextWorkingDateKey(); })} className="min-h-11 rounded-lg border border-white/20 px-3 text-sm">היום הקודם</button>
