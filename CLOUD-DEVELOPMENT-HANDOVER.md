@@ -157,3 +157,14 @@ The desktop Codespaces connection remains blocked by GitHub account sign-in for 
 ## Pilot Readiness
 
 NOT READY. Cloud execution is not yet proven and migration/E2E blockers remain.
+
+## 2026-12-25 Resume Evidence
+
+- Current workspace: local Windows, as confirmed by `C:\Users\shach\my-booking-saas` and the VS Code session working-directory URI.
+- All uncommitted and untracked changes were preserved in Git stash `COPILOT-PRESERVE-20261225-CLOUD-MIGRATION`, then restored to the working tree for review.
+- Remote checkpoint `727157f11b079f99777453307837940dacec1aa3` exists on both `origin` and `private-backup` and is the branch tip of `cloud-migration/df06d83`; no newer commit was found.
+- GitHub Actions currently has active `MYBOOKING Cloud CI` and `MYBOOKING Isolated Full-Stack` workflows.
+- Actions run `51779651294` at checkpoint `727157f` failed in `cloud-preflight.sh` because the pinned Supabase CLI 3.4.0 was not installed in the static job. The workflow now adds `supabase/setup-cli@v1` with version `3.4.0`.
+- Actions run `51779651399` at checkpoint `727157f` failed before migration replay: the Windows-only `.phase2-test/supabase-fullstack/run.ps1` harness cannot run on `ubuntu-latest` and reported that its isolated configuration or Docker loopback shim source was missing from that Linux job. This is an environment/harness compatibility blocker, not evidence of a migration pass.
+- GitHub CLI device authorization did not complete; `gh auth status` remained unauthenticated and the Codespaces API could not enumerate or attach an existing Codespace.
+- Pilot writes and hosted database writes remain disabled. No production database or staging deployment was contacted.
