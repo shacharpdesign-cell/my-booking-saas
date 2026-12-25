@@ -99,6 +99,8 @@ export default function IndustryBookingPreview({
   onFitCancel,
   onFitReschedule,
   onDemand,
+  attendanceStatus = 'not_requested',
+  onAttendanceConfirm,
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [fitConfirmed, setFitConfirmed] = useState(false);
@@ -125,7 +127,7 @@ export default function IndustryBookingPreview({
   };
 
   const dateControl = (
-    <div className="grid gap-2 text-sm font-semibold"><span>תאריך</span>
+    <div className="relative z-30 grid gap-2 text-sm font-semibold"><span>תאריך</span>
       <div className="flex gap-2"><button type="button" aria-label="היום הקודם" onClick={() => shiftDate(-1)} className="grid min-h-12 w-12 place-items-center rounded-xl border">›</button><input aria-label="תאריך" type="date" value={selectedDate} onChange={(event) => { const value=event.target.value; const today=new Date().toISOString().slice(0,10); if (!value || value < today) return; setSelectedDate(value); setSelectedTime(''); }} className="min-h-12 min-w-0 flex-1 rounded-xl border px-3 py-3 text-sm" /><button type="button" aria-label="היום הבא" onClick={() => shiftDate(1)} className="grid min-h-12 w-12 place-items-center rounded-xl border">‹</button></div>
     </div>
   );

@@ -127,9 +127,24 @@ npm run test:e2e -- --reporter=line
 npm run test:studio-luma-e2e -- --reporter=line
 ```
 
+## Verified Desktop Evidence
+
+- Devcontainer Dockerfile build: PASS.
+- Built-image smoke test: Node 22, npm, Supabase CLI 3.4.0 and PostgreSQL 15 client verified.
+- Studio Luma Playwright suite: PASS, 7/7.
+- Wellness 390px Playwright test: PASS, 1/1.
+- Customer date navigation Playwright test: PASS, 1/1.
+- Production build: PASS.
+- TypeScript: PASS.
+- Touched demo/sales lint: PASS.
+- Unit suite: 135/137 PASS. Two BEAUTY persistence tests require the missing isolated `supabase_db_booking-fullstack-isolated` container.
+
+The desktop Codespaces connection remains blocked by GitHub account sign-in for the `gh`/Codespaces API and VS Code Accounts session. Git HTTPS remote read/push authentication is verified.
+
 ## Remaining Work
 
-- Complete GitHub authentication and trigger workflows.
+- Complete VS Code Accounts/GitHub authentication and attach desktop VS Code to the existing Codespace.
+- Trigger workflows after attachment and capture actual GitHub Actions URLs/results.
 - Initialize and verify a fresh Codespace.
 - Complete clean migration replay and Notification Scheduler fix.
 - Reproduce and resolve all 34 original E2E failures.

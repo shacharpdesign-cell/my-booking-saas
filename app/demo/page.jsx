@@ -418,6 +418,7 @@ export default function StudioLumaDemoHub() {
           </div>
           <div className="flex flex-wrap gap-2">
             {salesMode && <>
+              <a href="https://wa.me/972545810415?text=%D0%94%D0%91%D0%94" target="_blank" rel="noopener noreferrer" aria-label="לתיאום הדגמה אישית ב-WhatsApp" className="grid min-h-11 place-items-center rounded-lg bg-[#25D366] px-3 py-2 text-xs font-black text-[#12331f]">WhatsApp</a>
               <Link href="/sales" className="rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-xs font-semibold text-[#603143]">חזרה לעמוד הראשי</Link>
               <button type="button" onClick={() => setActiveView('owner')} className="rounded-lg border border-[#dfcfc5] bg-white px-3 py-2 text-xs font-semibold text-[#603143]">לוח הבעלים</button>
               <button type="button" onClick={() => setActiveView('customer')} className="rounded-lg bg-[#5a2439] px-3 py-2 text-xs font-semibold text-white">חוויית לקוח</button>
@@ -504,16 +505,15 @@ export default function StudioLumaDemoHub() {
         )}
 
         {activeView === 'customer' && (
-          <div className="mb-4 rounded-xl border border-[#eadbd2] bg-[#fffdfa] p-3"><label className="grid gap-1 text-xs font-bold">תאריך<input aria-label="תאריך" type="date" value={salesMode?salesWorkingDate:industrySelections[selectedIndustry].date} onChange={(event)=>{if(salesMode)setSalesWorkingDate(event.target.value);else setIndustrySelections(current=>({...current,[selectedIndustry]:{...current[selectedIndustry],date:event.target.value,time:''}}))}} className="min-h-11 rounded-lg border px-3" /></label></div>
-          <>
-            {!salesMode && <IndustrySelector selectedIndustry={selectedIndustry} onSelect={setSelectedIndustry} />}
-            {demoAttendanceStatus !== 'not_requested' && (
-              <section className="mb-5 rounded-2xl border border-[#eadbd2] bg-[#fffdfa] p-4">
-                <p className="text-xs font-bold text-[#755f64]">אישור נוכחות · דמו</p>
-                <p className="mt-1 text-sm font-semibold text-[#4c2031]">{demoAttendanceStatus==='awaiting_confirmation'?'ממתין לאישור נוכחות':demoAttendanceStatus==='confirmed'?'נוכחות אושרה בדמו':'התור בוטל'}</p>
-                {demoAttendanceStatus==='awaiting_confirmation'&&<button type="button" onClick={()=>setDemoAttendanceStatus('confirmed')} className="mt-3 min-h-11 rounded-xl bg-[#315145] px-4 text-sm font-bold text-white">אישור הגעה בדמו</button>}
-              </section>
+          <> 
+            {selectedIndustry === 'fit' && salesMode && (
+              <div className="mb-4 flex flex-wrap items-end gap-2 rounded-xl border border-[#eadbd2] bg-[#232626] p-3 text-white">
+                <button type="button" aria-label="היום הקודם" onClick={() => setSalesWorkingDate((current) => { const date = new Date(`${current}T12:00:00Z`); date.setUTCDate(date.getUTCDate()-1); const previous = date.toISOString().slice(0,10); return previous >= nextWorkingDateKey() ? previous : nextWorkingDateKey(); })} className="min-h-11 rounded-lg border border-white/20 px-3 text-sm">היום הקודם</button>
+                <label className="grid gap-1 text-xs font-bold">תאריך<input aria-label="תאריך" type="date" value={salesWorkingDate} onChange={(event) => { if (event.target.value >= nextWorkingDateKey()) setSalesWorkingDate(event.target.value); }} className="min-h-11 rounded-lg border border-white/20 bg-[#232626] px-3 text-white" /></label>
+                <button type="button" aria-label="היום הבא" onClick={() => setSalesWorkingDate((current) => { const date = new Date(`${current}T12:00:00Z`); date.setUTCDate(date.getUTCDate()+1); return date.toISOString().slice(0,10); })} className="min-h-11 rounded-lg border border-white/20 px-3 text-sm">היום הבא</button>
+              </div>
             )}
+            {!salesMode && <IndustrySelector selectedIndustry={selectedIndustry} onSelect={setSelectedIndustry} />}
             <IndustryBookingPreview
               key={`${activeDemoBusinessId}-${selectedIndustry}`}
               industry={selectedIndustry}
@@ -525,7 +525,7 @@ export default function StudioLumaDemoHub() {
               selectedServiceId={industrySelections[selectedIndustry].serviceId}
               setSelectedServiceId={(serviceId) => setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], serviceId, time: '' } }))}
               selectedDate={salesMode ? salesWorkingDate : industrySelections[selectedIndustry].date}
-              setSelectedDate={(date) => { if (salesMode) setSalesWorkingDate(date); else setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], date, time: '' } })); }}
+              setSelectedDate={(date) => { if (salesMode) { const todayKey = nextWorkingDateKey(); if (date >= todayKey) setSalesWorkingDate(date); } else setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], date, time: '' } })); }}
               selectedTime={industrySelections[selectedIndustry].time}
               setSelectedTime={(time) => setIndustrySelections((current) => ({ ...current, [selectedIndustry]: { ...current[selectedIndustry], time } }))}
               slots={getDemoSlots({ ...state, business: { ...state.business, industry: selectedIndustry }, services: activeIndustryServices }, industrySelections[selectedIndustry].date, industrySelections[selectedIndustry].serviceId)}
@@ -533,6 +533,8 @@ export default function StudioLumaDemoHub() {
               setCustomerName={setCustomerName}
               customerPhone={customerPhone}
               setCustomerPhone={setCustomerPhone}
+              attendanceStatus={demoAttendanceStatus}
+              onAttendanceConfirm={() => setDemoAttendanceStatus('confirmed')}
               formatDate={formatDate}
               onBook={() => {
                 if (selectedIndustry === 'fit') return;
@@ -587,13 +589,13 @@ export default function StudioLumaDemoHub() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-xl font-black text-[#4c2031]">מרכז הבעלים</h2>
               <p className="text-xs text-[#806d70]">{selectedIndustry==='barber'?'ניהול Studio Luma':`ניהול ${personalizedName || activeDemoBusiness?.name || 'העסק'}`} · הדגמה</p>
-              <details className="w-full rounded-xl border border-[#eadbd2] bg-white p-3 sm:w-auto"><summary className="cursor-pointer text-sm font-bold">ניווט ניהול</summary><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={()=>setActiveView('customers')} className="rounded-lg border px-3 py-2 text-xs font-bold">לקוחות</button><button type="button" onClick={()=>setNotificationOpen(true)} className="rounded-lg border px-3 py-2 text-xs font-bold">התראות</button></div></details>
+              <details className="w-full rounded-xl border border-[#eadbd2] bg-white p-3 sm:w-auto"><summary className="cursor-pointer text-sm font-bold">ניווט ניהול</summary><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={()=>setActiveView('customers')} className="rounded-lg border px-3 py-2 text-xs font-bold">לקוחות</button></div></details>
               {selectedIndustry==='fit' && <p className="mt-2 text-sm font-bold text-[#315145]">לוח שיעורים יומי · מקומות פנויים ומלאים</p>}
               <button type="button" onClick={()=>setActiveView('owner')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">יומן</button>
               <button type="button" onClick={()=>setMessage('הזדמנויות לצמיחה בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">הזדמנויות לצמיחה</button>
               <button type="button" onClick={()=>setMessage('תצוגת שבוע בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">שבוע</button>
               <button type="button" onClick={()=>setMessage('היום הקודם בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">היום הקודם</button>
-              <label className="text-xs font-bold">תאריך יומן<input aria-label="תאריך יומן" type="date" value={selectedDate} onChange={(event)=>setSelectedDate(event.target.value)} className="mt-1 min-h-11 rounded-xl border px-3" /></label>
+              <label className="text-xs font-bold">תאריך יומן<input aria-label="תאריך יומן" type="date" value={selectedDate} onChange={(event)=>{if(event.target.value>=nextWorkingDateKey())setSelectedDate(event.target.value)}} className="mt-1 min-h-11 rounded-xl border px-3" /></label>
               <button type="button" onClick={()=>setActiveView('customers')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">לקוחות</button>
               {selectedIndustry === 'fit' && <button type="button" onClick={()=>setMessage('כיתות FIT בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">כיתות FIT</button>}
               <button type="button" onClick={()=>setMessage('תור ידני בדמו')} className="min-h-11 rounded-xl border border-[#dfcfc5] px-4 text-sm font-bold">תור ידני</button>
