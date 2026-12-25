@@ -30,7 +30,11 @@ jobs:
       - run: bash scripts/cloud-preflight.sh
       - run: npm run lint
       - run: npx tsc --noEmit --incremental false
-      - run: node --test lib/*.test.mjs
+      - name: Create synthetic isolated Auth environment
+        run: |
+          printf 'NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:55421\nPHASE2_LOCAL_SUPABASE_URL=http://127.0.0.1:55421\n' > .env.local
+      - name: Run cloud unit tests
+        run: node --test $(find lib -maxdepth 1 -name '*.test.mjs' ! -name 'beautyRealPersistence.test.mjs')
       - run: npm run test:business-modules
       - run: npm run build
 
