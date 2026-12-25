@@ -17,6 +17,9 @@ export default defineConfig({
     browserName: 'chromium',
     headless: true,
     trace: 'retain-on-failure',
+    launchOptions: {
+      args: ['--no-proxy-server', '--disable-features=BlockInsecurePrivateNetworkRequests'],
+    },
   },
   webServer: {
     command: 'npm run build && npm run start -- --hostname 127.0.0.1 --port 3191',
@@ -30,6 +33,10 @@ export default defineConfig({
       BOOKING_DATABASE_CA: '',
       SUPABASE_SERVICE_ROLE_KEY: '',
       PILOT_MAINTENANCE_MODE: 'false',
+      HTTP_PROXY: '',
+      HTTPS_PROXY: '',
+      ALL_PROXY: '',
+      NO_PROXY: '127.0.0.1,localhost',
     },
   },
 });

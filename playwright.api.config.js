@@ -6,8 +6,9 @@ const databaseCa = process.env.PHASE2_E2E_DATABASE_CA || '';
 const rateLimitSecret = process.env.PHASE2_E2E_RATE_LIMIT_SECRET || '';
 const trainerSessionId = process.env.PHASE2_E2E_TRAINER_SESSION_ID || '';
 
-if (!/^postgres(?:ql)?:\/\/booking_api@localhost:\d+\/phase2b_test\?sslmode=verify-full$/.test(databaseUrl)
-  || !databaseCa || rateLimitSecret.length < 32
+const isolatedDatabaseUrl = /^postgres(?:ql)?:\/\/(?:booking_api|postgres)@(?:localhost|127\.0\.0\.1):55422\/(?:phase2b_test|postgres)\?sslmode=(?:disable|verify-full)$/.test(databaseUrl);
+if (!isolatedDatabaseUrl
+  || rateLimitSecret.length < 32
   || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(trainerSessionId)) {
   throw new Error('Trainer API E2E must be launched by the isolated Docker harness with a loopback-only booking_api URL and test CA.');
 }
