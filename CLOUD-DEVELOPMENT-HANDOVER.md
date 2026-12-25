@@ -3,7 +3,8 @@
 ## Status
 
 - Cloud source checkpoint: `cloud-migration/df06d83`
-- Local and verified Git commit: `8b88ab33dff93cbe4baf53e202effdb311dd136e`
+- Cloud infrastructure commit: `740bf8b4f2ec31046d1bdb991e0541ed7f22075d`
+- Previous cloud infrastructure commit: `8b88ab33dff93cbe4baf53e202effdb311dd136e`
 - Private source repository: `https://github.com/shacharpdesign-cell/my-booking-saas-backup.git`
 - Public source repository: `https://github.com/shacharpdesign-cell/my-booking-saas.git`
 - Pilot writes: disabled.
@@ -13,8 +14,8 @@
 
 - Actual local HEAD before cloud checkpoint: `df06d8383d0ad928bbc3163bfea65c5b91cb6dcf`
 - Current cloud branch: `cloud-migration/df06d83`
-- Verified origin SHA: `8b88ab33dff93cbe4baf53e202effdb311dd136e`
-- Verified private-backup SHA: `8b88ab33dff93cbe4baf53e202effdb311dd136e`
+- Verified origin SHA: `740bf8b4f2ec31046d1bdb991e0541ed7f22075d`
+- Verified private-backup SHA: `740bf8b4f2ec31046d1bdb991e0541ed7f22075d`
 - Private remote branch: `dr-foundation-20261222` remains separate and unchanged during this checkpoint.
 - Historical SHA `df06d8383d0ad928bbc3163bfea65c5b91cbc690afe010c` was not found in local or reachable Git evidence.
 
