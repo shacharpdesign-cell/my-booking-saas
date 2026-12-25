@@ -31,6 +31,14 @@
 
 ## Codespaces
 
+### Corrected devcontainer status
+
+- Supabase CLI installation: PASS via pinned npm package `supabase@3.4.0`.
+- Docker support: Docker-in-Docker feature configured in `.devcontainer/devcontainer.json`.
+- Dockerfile build: PASS with `mybooking-devcontainer-fix:verify`.
+- Built-image smoke test: Node 22, npm, Supabase CLI 3.4.0, and PostgreSQL 15 client verified.
+- No `deb.supabase.com` APT repository or Supabase APT package is required.
+
 1. Open `https://github.com/codespaces`.
 2. Create a Codespace from `shacharpdesign-cell/my-booking-saas` on branch `cloud-migration/df06d83`.
 3. Wait for `.devcontainer/devcontainer.json` setup to finish.
@@ -39,6 +47,26 @@
 6. Run `npm run dev -- --hostname 0.0.0.0 --port 3000` for interactive development.
 
 Codespaces do not require the original Windows computer or Windows-specific paths.
+
+### Rebuild the existing Codespace
+
+1. Open the existing Codespace.
+2. Run Command Palette: `Codespaces: Stop Current Codespace`.
+3. From the Codespaces page, open the existing Codespace menu and select `Rebuild Container`.
+4. If a stale container remains, select `Full Rebuild`.
+5. Wait for the Docker-in-Docker feature and `postCreateCommand` to finish.
+6. Verify inside the rebuilt terminal:
+
+```bash
+supabase --version
+node --version
+npm --version
+psql --version
+docker info
+npm run preflight:release
+```
+
+Expected Supabase version: `3.4.0`. Docker must report a live daemon. Do not rebuild with write credentials or enable pilot writes.
 
 ## GitHub Actions
 

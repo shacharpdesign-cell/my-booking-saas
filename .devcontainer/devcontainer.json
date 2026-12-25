@@ -5,6 +5,13 @@
     "context": ".."
   },
   "runArgs": ["--init"],
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "version": "27.3.1",
+      "enableNonRootDocker": "true",
+      "dockerDashComposeVersion": "v2"
+    }
+  },
   "forwardPorts": [3000, 3188, 3191, 55421, 55422, 55424, 55425],
   "portsAttributes": {
     "3000": { "label": "Next.js", "onAutoForward": "notify" },
@@ -14,7 +21,7 @@
     "55424": { "label": "Mailpit", "onAutoForward": "silent" },
     "55425": { "label": "Storage", "onAutoForward": "silent" }
   },
-  "postCreateCommand": "npm ci && npx playwright install --with-deps chromium && bash scripts/cloud-preflight.sh",
+  "postCreateCommand": "npm ci && supabase --version && npx playwright install --with-deps chromium && bash scripts/cloud-preflight.sh",
   "containerEnv": {
     "NEXT_TELEMETRY_DISABLED": "1",
     "PILOT_MAINTENANCE_MODE": "true"
